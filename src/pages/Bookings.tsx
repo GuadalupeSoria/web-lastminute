@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { Layout } from '../components/layout/Layout';
 import { 
@@ -7,11 +7,20 @@ import {
   Eye,
   CheckCircle,
   XCircle,
-  Calendar
+  Calendar,
+  Bell,
+  AlertTriangle,
 } from 'lucide-react';
 import { 
   getHotelBookings,
-  updateBookingStatus
+  getAllHotelBookings,
+  getBookingWithUserInfo,
+  updateBookingStatus,
+  getAdminNotifications,
+  getUnreadNotificationsCount,
+  markNotificationAsRead,
+  processAutomaticCheckouts,
+  getPendingBookings,
 } from '../lib/supabase';
 import type { Booking } from '../types/database';
 
@@ -23,19 +32,50 @@ export const Bookings: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [selectedBookingUser, setSelectedBookingUser] = useState<any>(null);
+  const [loadingUserInfo, setLoadingUserInfo] = useState(false);
+  
+  // Estados para notificaciones
+  const [pendingCount, setPendingCount] = useState(0);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  const loadNotificationsAndPending = useCallback(async () => {
+    const hotelId = admin?.hotel_id ?? (admin as unknown as { hotel?: { id: string } })?.hotel?.id;
+    if (!hotelId) return;
+
+    try {
+      // Cargar notificaciones
+      const { data: notifData } = await getAdminNotifications(hotelId);
+      if (notifData) {
+        setNotifications(notifData);
+      }
+
+      // Contar reservas pendientes
+      const { data: pendingData } = await getPendingBookings(hotelId);
+      if (pendingData) {
+        setPendingCount(pendingData.length);
+      }
+    } catch (error) {
+      console.error('Error loading notifications:', error);
+    }
+  }, [admin]);
 
   useEffect(() => {
     const loadBookings = async () => {
       console.log('Loading bookings...', { admin });
-      if (!admin?.hotel_id) {
-        console.log('No hotel_id found in admin:', admin);
+      // compute hotel id from possible shapes: { hotel_id } or { hotel: { id } }
+      const hotelId = admin?.hotel_id ?? (admin as unknown as { hotel?: { id: string } })?.hotel?.id;
+      console.log('Derived hotelId for admin:', hotelId, 'admin object:', admin);
+      if (!hotelId) {
+        console.log('No hotel_id found in admin, skipping bookings load');
         return;
       }
 
       try {
         setLoading(true);
-        console.log('Calling getHotelBookings with hotel_id:', admin.hotel_id);
-        const { data, error } = await getHotelBookings(admin.hotel_id);
+        console.log('Calling getAllHotelBookings with hotel_id:', hotelId);
+        const { data, error } = await getAllHotelBookings(hotelId as string);
         console.log('getHotelBookings response:', { data, error });
         if (data) {
           console.log('Setting bookings data:', data);
@@ -53,7 +93,8 @@ export const Bookings: React.FC = () => {
     };
 
     loadBookings();
-  }, [admin]);
+    loadNotificationsAndPending();
+  }, [admin, loadNotificationsAndPending]);
 
   useEffect(() => {
     let filtered = bookings;
@@ -74,18 +115,19 @@ export const Bookings: React.FC = () => {
     setFilteredBookings(filtered);
   }, [bookings, searchTerm, statusFilter]);
 
-  const handleStatusUpdate = async (bookingId: string, newStatus: string) => {
+  // Ajustar el tipo de newStatus para que sea BookingStatus | null
+  const handleStatusUpdate = async (bookingId: string, newStatus: Booking['status'] | null) => {
     try {
       await updateBookingStatus(bookingId, newStatus);
       
-      // Update local state
+      // Actualizar el estado local
       const updatedBookings = bookings.map(booking =>
-        booking.id === bookingId ? { ...booking, status: newStatus } : booking
+        booking.id === bookingId ? ({ ...booking, status: newStatus }) : booking
       );
-      setBookings(updatedBookings);
+      setBookings(updatedBookings as Booking[]);
       
       if (selectedBooking?.id === bookingId) {
-        setSelectedBooking({ ...selectedBooking, status: newStatus });
+        setSelectedBooking({ ...selectedBooking, status: newStatus as Booking['status'] });
       }
     } catch (error) {
       console.error('Error updating booking status:', error);
@@ -96,6 +138,7 @@ export const Bookings: React.FC = () => {
     switch (status) {
       case 'pending': return 'status-pending';
       case 'confirmed': return 'status-confirmed';
+      case 'checked_in': return 'status-checked-in';
       case 'completed': return 'status-completed';
       case 'cancelled': return 'status-cancelled';
       default: return 'status-pending';
@@ -115,6 +158,75 @@ export const Bookings: React.FC = () => {
   return (
     <Layout>
       <div className="space-y-6">
+        {/* Alerta de Reservas Pendientes */}
+        {pendingCount > 0 && (
+          <div className="bg-orange-50 border-l-4 border-orange-400 p-4 rounded-lg shadow-sm">
+            <div className="flex items-center">
+              <AlertTriangle className="h-5 w-5 text-orange-400 mr-3" />
+              <div className="flex-1">
+                <h3 className="text-sm font-medium text-orange-800">
+                  {pendingCount} reserva{pendingCount > 1 ? 's' : ''} pendiente{pendingCount > 1 ? 's' : ''} de confirmación
+                </h3>
+                <p className="mt-1 text-sm text-orange-700">
+                  Tienes reservas esperando tu confirmación. Los pagos están retenidos hasta que las confirmes o canceles.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="ml-4 bg-orange-100 hover:bg-orange-200 text-orange-800 px-3 py-1 rounded-md text-sm font-medium transition-colors"
+              >
+                <Bell className="h-4 w-4 inline mr-1" />
+                Ver detalles
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Panel de Notificaciones */}
+        {showNotifications && notifications.length > 0 && (
+          <div className="bg-white border border-gray-200 rounded-lg shadow-sm">
+            <div className="px-4 py-3 border-b border-gray-200">
+              <h3 className="text-lg font-medium text-gray-900">Notificaciones</h3>
+            </div>
+            <div className="divide-y divide-gray-200">
+              {notifications.slice(0, 5).map((notification) => (
+                <div key={notification.id} className="p-4">
+                  <div className="flex items-start">
+                    <div className="flex-shrink-0">
+                      {notification.priority === 'urgent' ? (
+                        <AlertTriangle className="h-5 w-5 text-red-400" />
+                      ) : (
+                        <Bell className="h-5 w-5 text-blue-400" />
+                      )}
+                    </div>
+                    <div className="ml-3 flex-1">
+                      <p className="text-sm font-medium text-gray-900">
+                        {notification.title}
+                      </p>
+                      <p className="mt-1 text-sm text-gray-600">
+                        {notification.message}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-400">
+                        {new Date(notification.created_at).toLocaleString()}
+                      </p>
+                    </div>
+                    {!notification.is_read && (
+                      <div className="flex-shrink-0">
+                        <button
+                          onClick={() => markNotificationAsRead(notification.id)}
+                          className="text-xs text-blue-600 hover:text-blue-800"
+                        >
+                          Marcar como leída
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Search and Filters */}
         <div className="card">
           <div className="flex flex-col md:flex-row gap-4">
@@ -137,11 +249,12 @@ export const Bookings: React.FC = () => {
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="input-field"
               >
-             <option value="all">Todos</option>
-             <option value="pending">Pendientes</option>
-             <option value="confirmed">En curso</option>
-             <option value="completed">Completadas</option>
-                <option value="cancelled">Cancelado</option>
+             <option value="all">Todos los estados</option>
+             <option value="pending">Pendientes de confirmación</option>
+             <option value="confirmed">Confirmadas (listas para check-in)</option>
+             <option value="checked_in">En curso (huéspedes en hotel)</option>
+             <option value="completed">Completadas (histórico)</option>
+                <option value="cancelled">Canceladas</option>
               </select>
             </div>
           </div>
@@ -234,9 +347,18 @@ export const Bookings: React.FC = () => {
                       )}
                       {booking.status === 'confirmed' && (
                         <button
+                          onClick={() => handleStatusUpdate(booking.id, 'checked_in')}
+                          className="text-purple-600 hover:text-purple-900"
+                          title="Realizar Check-in manualmente"
+                        >
+                          <CheckCircle className="h-4 w-4" />
+                        </button>
+                      )}
+                      {booking.status === 'checked_in' && (
+                        <button
                           onClick={() => handleStatusUpdate(booking.id, 'completed')}
                           className="text-blue-600 hover:text-blue-900"
-                          title="Marcar como completado"
+                          title="Realizar Check-out manualmente"
                         >
                           <CheckCircle className="h-4 w-4" />
                         </button>
@@ -255,6 +377,15 @@ export const Bookings: React.FC = () => {
               <p className="mt-1 text-sm text-gray-500">
                 No se encontraron reservas con los filtros aplicados.
               </p>
+              {/* Debug block: show admin and bookings raw to help diagnose missing data */}
+              <div className="mt-4 text-left text-xs text-gray-600 bg-gray-50 p-3 rounded">
+                <strong>DEBUG</strong>
+                <div>
+                  <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 200, overflow: 'auto' }}>
+                    {JSON.stringify({ admin, bookings, filteredBookings }, null, 2)}
+                  </pre>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -298,6 +429,21 @@ export const Bookings: React.FC = () => {
                           const remaining = Math.max(total - paid, 0);
                           return `€${remaining.toFixed(2)}`;
                         })()}</p>
+                  </div>
+                  
+                  {/* Información de Contacto del Cliente */}
+                  <div className="border-t pt-3 mt-3">
+                    <h4 className="text-sm font-medium text-gray-700 mb-2">Información del Cliente</h4>
+                    <div className="bg-blue-50 p-3 rounded-lg">
+                      <div className="mb-2">
+                        <label className="text-sm font-medium text-gray-500">ID del Cliente:</label>
+                        <p className="text-sm text-gray-900 font-mono">{selectedBooking.user_id}</p>
+                      </div>
+                      <p className="text-xs text-blue-700">
+                        💡 <strong>Nota:</strong> Para contactar al cliente, utiliza canales externos a la plataforma. 
+                        Puedes usar el teléfono del hotel o email para comunicarte directamente.
+                      </p>
+                    </div>
                   </div>
                   {selectedBooking.check_in_time && (
                     <div>

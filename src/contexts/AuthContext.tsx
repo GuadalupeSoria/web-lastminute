@@ -1,6 +1,6 @@
 import React, { createContext, useEffect, useState } from 'react';
 import type { HotelAdmin, AuthContextType } from '../types/database';
-import { signInHotelAdmin, supabase } from '../lib/supabase';
+import { signInHotelAdmin, supabase, getCurrentHotelAdmin } from '../lib/supabase';
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -15,23 +15,44 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   useEffect(() => {
     // Immediate check - start loading as false to show login
     console.log('AuthProvider: Initializing...');
-    
-    // Check localStorage first
-    const storedAdmin = localStorage.getItem('hotelAdmin');
-    if (storedAdmin) {
+    (async () => {
       try {
-        const adminData = JSON.parse(storedAdmin);
-        console.log('AuthProvider: Found stored admin, setting state');
-        setAdmin(adminData);
-      } catch (error) {
-        console.error('Error parsing stored admin:', error);
-        localStorage.removeItem('hotelAdmin');
+        // First try to get current session from Supabase
+        const { data: sessionData } = await supabase.auth.getSession();
+        console.log('AuthProvider: supabase.getSession result:', sessionData);
+
+        if (sessionData && sessionData.session) {
+          // If we have a session, attempt to fetch the hotel admin linked to current user
+          const { data: currentAdmin, error: adminError } = await getCurrentHotelAdmin();
+          if (!adminError && currentAdmin) {
+            console.log('AuthProvider: Retrieved current hotel admin from supabase:', currentAdmin);
+            setAdmin(currentAdmin);
+            localStorage.setItem('hotelAdmin', JSON.stringify(currentAdmin));
+            setLoading(false);
+            return;
+          }
+          console.warn('AuthProvider: No current admin returned or adminError:', adminError);
+        }
+
+        // Fallback: Check localStorage
+        const storedAdmin = localStorage.getItem('hotelAdmin');
+        if (storedAdmin) {
+          try {
+            const adminData = JSON.parse(storedAdmin);
+            console.log('AuthProvider: Found stored admin, setting state');
+            setAdmin(adminData);
+          } catch (error) {
+            console.error('Error parsing stored admin:', error);
+            localStorage.removeItem('hotelAdmin');
+          }
+        }
+      } catch (err) {
+        console.error('AuthProvider: Error during init session/admin fetch:', err);
+      } finally {
+        setLoading(false);
+        console.log('AuthProvider: Loading set to false');
       }
-    }
-    
-    // Always set loading to false so UI can render
-    setLoading(false);
-    console.log('AuthProvider: Loading set to false');
+    })();
   }, []);
 
   const signIn = async (email: string, password: string) => {

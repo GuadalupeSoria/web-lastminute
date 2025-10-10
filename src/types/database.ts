@@ -7,7 +7,7 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[]
 
-export type BookingStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled'
+export type BookingStatus = 'pending' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled'
 
 export interface Database {
   public: {
@@ -335,10 +335,18 @@ export interface User {
   avatar_url?: string;
 }
 
+import type { 
+  User as SupabaseUser, 
+  Session as SupabaseSession, 
+  AuthResponse 
+} from '@supabase/supabase-js';
+
 // Auth context types
 export interface AuthContextType {
-  admin: HotelAdmin | null;
+  user: SupabaseUser | null;
+  session: SupabaseSession | null;
+  admin?: HotelAdmin | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error?: Error | null }>;
+  signIn: (email: string, password: string) => Promise<AuthResponse>;
   signOut: () => Promise<void>;
 }

@@ -169,8 +169,18 @@ export const QRScanner: React.FC = () => {
     if (!booking) return;
 
     try {
-      await updateBookingStatus(booking.id, 'confirmed');
-      setBooking({ ...booking, status: 'confirmed' });
+      // Verificar que la reserva esté confirmada antes del check-in
+      if (booking.status !== 'confirmed') {
+        setError('La reserva debe estar confirmada antes del check-in');
+        return;
+      }
+
+      // Marcar como check-in (en curso)
+      await updateBookingStatus(booking.id, 'checked_in');
+      setBooking({ ...booking, status: 'checked_in' });
+      
+      // Mostrar mensaje de éxito
+      alert('Check-in realizado exitosamente. El huésped está ahora en el hotel.');
     } catch (error) {
       console.error('Error during check-in:', error);
       setError('Error al realizar check-in');
@@ -181,8 +191,18 @@ export const QRScanner: React.FC = () => {
     if (!booking) return;
 
     try {
+      // Verificar que la reserva esté en check-in antes del check-out
+      if (booking.status !== 'checked_in') {
+        setError('El huésped debe haber hecho check-in antes del check-out');
+        return;
+      }
+
+      // Marcar como completada
       await updateBookingStatus(booking.id, 'completed');
       setBooking({ ...booking, status: 'completed' });
+      
+      // Mostrar mensaje de éxito
+      alert('Check-out realizado exitosamente. La reserva está ahora completada.');
     } catch (error) {
       console.error('Error during check-out:', error);
       setError('Error al realizar check-out');
@@ -376,22 +396,29 @@ export const QRScanner: React.FC = () => {
             {/* Action Buttons */}
             <div className="flex justify-center space-x-4 mt-6">
               {booking.status === 'pending' && (
+                <div className="text-center">
+                  <p className="text-yellow-600 mb-2">Esta reserva aún no ha sido confirmada por el hotel</p>
+                  <p className="text-sm text-gray-500">Debe confirmarla primero desde el dashboard de reservas</p>
+                </div>
+              )}
+              
+              {booking.status === 'confirmed' && (
                 <button
                   onClick={handleCheckIn}
                   className="btn-primary flex items-center space-x-2"
                 >
                   <CheckCircle className="h-4 w-4" />
-                  <span>Check-In</span>
+                  <span>Realizar Check-In</span>
                 </button>
               )}
-              
-              {booking.status === 'confirmed' && (
+
+              {booking.status === 'checked_in' && (
                 <button
                   onClick={handleCheckOut}
                   className="btn-primary flex items-center space-x-2"
                 >
                   <CheckCircle className="h-4 w-4" />
-                  <span>Check-Out</span>
+                  <span>Realizar Check-Out</span>
                 </button>
               )}
 
@@ -399,6 +426,7 @@ export const QRScanner: React.FC = () => {
                 <div className="text-center">
                   <CheckCircle className="h-8 w-8 text-green-600 mx-auto mb-2" />
                   <p className="text-green-700 font-medium">Reserva Completada</p>
+                  <p className="text-sm text-gray-500">El huésped ya hizo check-out</p>
                 </div>
               )}
 
