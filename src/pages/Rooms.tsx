@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import { Layout } from '../components/layout/Layout';
 import { 
@@ -20,6 +21,7 @@ import {
 import type { Room } from '../types/database';
 
 export const Rooms: React.FC = () => {
+  const { t } = useTranslation();
   const { admin } = useAuth();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
@@ -162,7 +164,7 @@ export const Rooms: React.FC = () => {
   };
 
   const handleDeleteRoom = async (roomId: string) => {
-    if (!confirm('¿Estás seguro de que quieres eliminar esta habitación?')) return;
+    if (!confirm(t('rooms.delete_confirm'))) return;
 
     try {
       await deleteRoom(roomId);
@@ -199,13 +201,13 @@ export const Rooms: React.FC = () => {
       <div className="space-y-6">
         {/* Header */}
         <div className="flex justify-between items-center">
-          <h1 className="text-2xl font-semibold text-gray-900">Gestión de Habitaciones</h1>
+          <h1 className="text-2xl font-semibold text-gray-900">{t('rooms.manage_rooms')}</h1>
           <button
             onClick={handleCreateRoom}
             className="btn-primary flex items-center space-x-2"
           >
             <Plus className="h-4 w-4" />
-            <span>Nueva Habitación</span>
+            <span>{t('rooms.new_room')}</span>
           </button>
         </div>
 
@@ -222,7 +224,7 @@ export const Rooms: React.FC = () => {
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <span className="text-gray-400">Sin imagen</span>
+                  <span className="text-gray-400">{t('rooms.no_image')}</span>
                 )}
               </div>
 
@@ -234,7 +236,7 @@ export const Rooms: React.FC = () => {
                     <button
                       onClick={() => toggleVisibility(room, 'is_visible')}
                       className={`p-1 rounded ${room.is_visible ? 'text-green-600' : 'text-gray-400'}`}
-                      title={room.is_visible ? 'Visible' : 'Oculto'}
+                      title={room.is_visible ? t('rooms.visible') : t('rooms.hidden')}
                     >
                       {room.is_visible ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
                     </button>
@@ -254,7 +256,7 @@ export const Rooms: React.FC = () => {
                 </div>
 
                 <p className="text-sm text-gray-600">{room.type}</p>
-                <p className="text-sm text-gray-500">Capacidad: {room.capacity || 2} personas</p>
+                <p className="text-sm text-gray-500">{t('rooms.capacity')}: {room.capacity || 2} {t('rooms.people')}</p>
                 
                 <div className="flex justify-between items-center">
                   <div>
@@ -263,13 +265,13 @@ export const Rooms: React.FC = () => {
                     </span>
                     {room.lastminute_discount && room.lastminute_discount > 0 && (
                       <span className="text-sm text-green-600 ml-2">
-                        -{room.lastminute_discount}% off
+                        -{room.lastminute_discount}% {t('rooms.off')}
                       </span>
                     )}
                   </div>
                   {room.lastminute_visible && (
                     <span className="px-2 py-1 bg-orange-100 text-orange-800 text-xs rounded-full">
-                      Last Minute
+                      {t('rooms.last_minute')}
                     </span>
                   )}
                 </div>
@@ -279,15 +281,15 @@ export const Rooms: React.FC = () => {
         </div>
 
         {rooms.length === 0 && (
-          <div className="text-center py-12">
-            <h3 className="mt-2 text-sm font-medium text-gray-900">Sin habitaciones</h3>
-            <p className="mt-1 text-sm text-gray-500">
-              Comienza creando tu primera habitación.
-            </p>
+            <div className="text-center py-12">
+            <h3 className="mt-2 text-sm font-medium text-gray-900">{t('rooms.no_rooms')}</h3>
+              <p className="mt-1 text-sm text-gray-500">
+                {t('rooms.create_first_room')}
+              </p>
             <div className="mt-6">
               <button onClick={handleCreateRoom} className="btn-primary">
                 <Plus className="h-4 w-4 mr-2" />
-                Nueva Habitación
+                {t('rooms.new_room')}
               </button>
             </div>
           </div>
@@ -298,9 +300,9 @@ export const Rooms: React.FC = () => {
           <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
             <div className="relative top-10 mx-auto p-5 border w-full max-w-2xl shadow-lg rounded-md bg-white">
               <div className="mt-3">
-                <div className="flex justify-between items-center mb-4">
+                  <div className="flex justify-between items-center mb-4">
                   <h3 className="text-lg font-medium text-gray-900">
-                    {editingRoom ? 'Editar Habitación' : 'Nueva Habitación'}
+                    {editingRoom ? t('rooms.edit_room') : t('rooms.new_room')}
                   </h3>
                   <button
                     onClick={() => setIsCreateModalOpen(false)}
@@ -314,7 +316,7 @@ export const Rooms: React.FC = () => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Nombre *
+                        {t('rooms.name')} *
                       </label>
                       <input
                         type="text"
@@ -322,29 +324,29 @@ export const Rooms: React.FC = () => {
                         value={formData.name}
                         onChange={(e) => setFormData({...formData, name: e.target.value})}
                         className="input-field mt-1"
-                        placeholder="Suite Deluxe"
+                        placeholder={t('rooms.placeholder_example')}
                       />
                     </div>
                     
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Tipo
+                        {t('rooms.type')}
                       </label>
                       <select
                         value={formData.type}
                         onChange={(e) => setFormData({...formData, type: e.target.value})}
                         className="input-field mt-1"
                       >
-                        <option value="">Seleccionar tipo</option>
-                        <option value="individual">Individual</option>
-                        <option value="doble">Doble</option>
-                        <option value="suite">Suite</option>
+                        <option value="">{t('rooms.select_type')}</option>
+                        <option value="individual">{t('rooms.type_individual')}</option>
+                        <option value="doble">{t('rooms.type_double')}</option>
+                        <option value="suite">{t('rooms.type_suite')}</option>
                       </select>
                     </div>
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Capacidad
+                        {t('rooms.capacity')}
                       </label>
                       <input
                         type="number"
@@ -357,7 +359,7 @@ export const Rooms: React.FC = () => {
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Precio Estándar (€) *
+                        {t('rooms.standard_price')} *
                       </label>
                       <input
                         type="number"
@@ -372,7 +374,7 @@ export const Rooms: React.FC = () => {
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700">
-                        Descuento Last Minute (%)
+                        {t('rooms.lastminute_discount')}
                       </label>
                       <input
                         type="number"
@@ -387,21 +389,21 @@ export const Rooms: React.FC = () => {
 
                   <div>
                     <label className="block text-sm font-medium text-gray-700">
-                      Descripción
-                    </label>
+                        {t('rooms.description')}
+                      </label>
                     <textarea
                       value={formData.description}
                       onChange={(e) => setFormData({...formData, description: e.target.value})}
                       rows={3}
                       className="input-field mt-1"
-                      placeholder="Descripción de la habitación..."
+                      placeholder={t('rooms.description_placeholder')}
                     />
                   </div>
 
                   {/* Image Upload */}
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Imágenes
+                      {t('rooms.images')}
                     </label>
                     <div className="border-2 border-dashed border-gray-300 rounded-lg p-4">
                       <input
@@ -418,7 +420,7 @@ export const Rooms: React.FC = () => {
                       >
                         <Upload className="h-8 w-8 text-gray-400" />
                         <span className="mt-2 text-sm text-gray-600">
-                          Click para subir imágenes
+                          {t('rooms.click_to_upload')}
                         </span>
                       </label>
                     </div>
@@ -455,7 +457,7 @@ export const Rooms: React.FC = () => {
                         onChange={(e) => setFormData({...formData, is_visible: e.target.checked})}
                         className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                       />
-                      <span className="ml-2 text-sm text-gray-700">Visible</span>
+                      <span className="ml-2 text-sm text-gray-700">{t('rooms.visible')}</span>
                     </label>
                     <label className="flex items-center">
                       <input
@@ -464,7 +466,7 @@ export const Rooms: React.FC = () => {
                         onChange={(e) => setFormData({...formData, lastminute_visible: e.target.checked})}
                         className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                       />
-                      <span className="ml-2 text-sm text-gray-700">Last Minute</span>
+                      <span className="ml-2 text-sm text-gray-700">{t('rooms.last_minute')}</span>
                     </label>
                   </div>
 
@@ -474,14 +476,14 @@ export const Rooms: React.FC = () => {
                       onClick={() => setIsCreateModalOpen(false)}
                       className="btn-secondary"
                     >
-                      Cancelar
+                      {t('rooms.cancel')}
                     </button>
                     <button
                       type="submit"
                       disabled={isSubmitting}
                       className="btn-primary"
                     >
-                      {isSubmitting ? 'Guardando...' : (editingRoom ? 'Actualizar' : 'Crear')}
+                      {isSubmitting ? t('rooms.saving') : (editingRoom ? t('rooms.update') : t('rooms.create'))}
                     </button>
                   </div>
                 </form>

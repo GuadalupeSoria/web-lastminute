@@ -20,6 +20,7 @@ export interface Database {
           hotel_id: string
           id: string
           price_paid: number
+          deposit_amount: number | null
           hotel_price: number | null
           total_public_price: number | null
           status: BookingStatus | null
@@ -34,6 +35,11 @@ export interface Database {
           cancel_allowed_until: string | null
           cancellation_processed_at: string | null
           cancellation_offer: Json | null
+          user_email: string | null
+          user_phone: string | null
+          user_first_name: string | null
+          user_last_name: string | null
+          user_full_name: string | null
         }
         Insert: {
           confirmation_code: string
@@ -42,6 +48,7 @@ export interface Database {
           hotel_id: string
           id?: string
           price_paid: number
+          deposit_amount?: number | null
           hotel_price?: number | null
           total_public_price?: number | null
           status?: BookingStatus | null
@@ -56,6 +63,11 @@ export interface Database {
           cancel_allowed_until?: string | null
           cancellation_processed_at?: string | null
           cancellation_offer?: Json | null
+          user_email?: string | null
+          user_phone?: string | null
+          user_first_name?: string | null
+          user_last_name?: string | null
+          user_full_name?: string | null
         }
         Update: {
           confirmation_code?: string
@@ -64,6 +76,7 @@ export interface Database {
           hotel_id?: string
           id?: string
           price_paid?: number
+          deposit_amount?: number | null
           hotel_price?: number | null
           total_public_price?: number | null
           status?: BookingStatus | null
@@ -78,6 +91,11 @@ export interface Database {
           cancel_allowed_until?: string | null
           cancellation_processed_at?: string | null
           cancellation_offer?: Json | null
+          user_email?: string | null
+          user_phone?: string | null
+          user_first_name?: string | null
+          user_last_name?: string | null
+          user_full_name?: string | null
         }
         Relationships: [
           {
@@ -109,6 +127,7 @@ export interface Database {
           rating: number | null
           rating_count: number | null
           owner_id: string | null
+          checkout_time: string | null
         }
         Insert: {
           amenities?: string[] | null
@@ -129,6 +148,7 @@ export interface Database {
           rating?: number | null
           rating_count?: number | null
           owner_id?: string | null
+          checkout_time?: string | null
         }
         Update: {
           amenities?: string[] | null
@@ -149,6 +169,7 @@ export interface Database {
           rating?: number | null
           rating_count?: number | null
           owner_id?: string | null
+          checkout_time?: string | null
         }
         Relationships: []
       }
@@ -258,6 +279,12 @@ export interface Database {
           rating: number
           comment: string | null
           created_at: string | null
+          user_display_name: string | null
+          user_email: string | null
+          user_phone: string | null
+          user_first_name: string | null
+          user_last_name: string | null
+          user_full_name: string | null
         }
         Insert: {
           id?: string
@@ -267,6 +294,12 @@ export interface Database {
           rating: number
           comment?: string | null
           created_at?: string | null
+          user_display_name?: string | null
+          user_email?: string | null
+          user_phone?: string | null
+          user_first_name?: string | null
+          user_last_name?: string | null
+          user_full_name?: string | null
         }
         Update: {
           id?: string
@@ -276,6 +309,12 @@ export interface Database {
           rating?: number
           comment?: string | null
           created_at?: string | null
+          user_display_name?: string | null
+          user_email?: string | null
+          user_phone?: string | null
+          user_first_name?: string | null
+          user_last_name?: string | null
+          user_full_name?: string | null
         }
         Relationships: [
           {
@@ -293,6 +332,74 @@ export interface Database {
             referencedColumns: ["id"]
           },
         ]
+      }
+      ,
+      app_transactions: {
+        Row: {
+          id: string
+          booking_id: string | null
+          transaction_type: string | null
+          amount: number | null
+          description: string | null
+          created_at: string | null
+        }
+        Insert: {
+          id?: string
+          booking_id?: string | null
+          transaction_type?: string | null
+          amount?: number | null
+          description?: string | null
+          created_at?: string | null
+        }
+        Update: {
+          id?: string
+          booking_id?: string | null
+          transaction_type?: string | null
+          amount?: number | null
+          description?: string | null
+          created_at?: string | null
+        }
+        Relationships: []
+      }
+      ,
+      admin_notifications: {
+        Row: {
+          id: string
+          hotel_id: string | null
+          booking_id: string | null
+          notification_type: string | null
+          title: string | null
+          message: string | null
+          priority: string | null
+          is_read: boolean | null
+          read_at: string | null
+          created_at: string | null
+        }
+        Insert: {
+          id?: string
+          hotel_id?: string | null
+          booking_id?: string | null
+          notification_type?: string | null
+          title?: string | null
+          message?: string | null
+          priority?: string | null
+          is_read?: boolean | null
+          read_at?: string | null
+          created_at?: string | null
+        }
+        Update: {
+          id?: string
+          hotel_id?: string | null
+          booking_id?: string | null
+          notification_type?: string | null
+          title?: string | null
+          message?: string | null
+          priority?: string | null
+          is_read?: boolean | null
+          read_at?: string | null
+          created_at?: string | null
+        }
+        Relationships: []
       }
     }
     Views: {
@@ -335,11 +442,7 @@ export interface User {
   avatar_url?: string;
 }
 
-import type { 
-  User as SupabaseUser, 
-  Session as SupabaseSession, 
-  AuthResponse 
-} from '@supabase/supabase-js';
+import type { User as SupabaseUser, Session as SupabaseSession } from '@supabase/supabase-js';
 
 // Auth context types
 export interface AuthContextType {
@@ -347,6 +450,7 @@ export interface AuthContextType {
   session: SupabaseSession | null;
   admin?: HotelAdmin | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<AuthResponse>;
+  // Simplified signIn signature used by AuthProvider — returns an object with possible error
+  signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
 }

@@ -8,12 +8,14 @@ import {
   CheckCircle,
   XCircle
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Html5Qrcode, Html5QrcodeScanner } from 'html5-qrcode';
 import { getHotelBookings, updateBookingStatus } from '../lib/supabase';
 import type { Booking } from '../types/database';
 
 export const QRScanner: React.FC = () => {
   const { admin } = useAuth();
+  const { t } = useTranslation();
   const [isScanning, setIsScanning] = useState(false);
   const [scannedCode, setScannedCode] = useState<string>('');
   const [booking, setBooking] = useState<Booking | null>(null);
@@ -69,7 +71,7 @@ export const QRScanner: React.FC = () => {
 
       const cameraId = selectedCamera || (cameras[0] && cameras[0].id);
       if (!cameraId) {
-        setError('No se detectó ninguna cámara. Usa Entrada Manual.');
+        setError(t('qr.no_camera'));
         setIsScanning(false);
         return;
       }
@@ -92,7 +94,7 @@ export const QRScanner: React.FC = () => {
       );
     } catch (err: unknown) {
       console.error('Error starting camera scanner:', err);
-      setError('No se pudo acceder a la cámara. Verifica permisos o usa Entrada Manual.');
+      setError(t('qr.no_camera_access'));
       setIsScanning(false);
     }
   };
@@ -105,7 +107,7 @@ export const QRScanner: React.FC = () => {
       if (cams.length > 0) setSelectedCamera(cams[0].id);
     } catch (error) {
       console.error('Error listing cameras:', error);
-      setError('No se pudieron listar cámaras');
+      setError(t('qr.cameras_list_error'));
     }
   };
 
@@ -132,7 +134,7 @@ export const QRScanner: React.FC = () => {
       const { data: bookings } = await getHotelBookings(admin.hotel_id);
       
       if (!bookings) {
-        setError('Error al buscar reservas');
+        setError(t('qr.search_error'));
         return;
       }
 
@@ -144,21 +146,21 @@ export const QRScanner: React.FC = () => {
       );
 
       if (!foundBooking) {
-        setError('Reserva no encontrada con este código QR');
+        setError(t('qr.booking_not_found'));
         return;
       }
 
       setBooking(foundBooking);
     } catch (error) {
       console.error('Error processing QR code:', error);
-      setError('Error al procesar el código QR');
+      setError(t('qr.process_error'));
     } finally {
       setLoading(false);
     }
   };
 
   const handleManualInput = () => {
-    const code = prompt('Ingresa el código de confirmación manualmente:');
+    const code = prompt(t('qr.manual_prompt'));
     if (code) {
       setScannedCode(code);
       handleQRCode(code);
@@ -171,7 +173,7 @@ export const QRScanner: React.FC = () => {
     try {
       // Verificar que la reserva esté confirmada antes del check-in
       if (booking.status !== 'confirmed') {
-        setError('La reserva debe estar confirmada antes del check-in');
+        setError(t('qr.must_be_confirmed'));
         return;
       }
 
@@ -180,10 +182,10 @@ export const QRScanner: React.FC = () => {
       setBooking({ ...booking, status: 'checked_in' });
       
       // Mostrar mensaje de éxito
-      alert('Check-in realizado exitosamente. El huésped está ahora en el hotel.');
+  alert(t('qr.checkin_success'));
     } catch (error) {
       console.error('Error during check-in:', error);
-      setError('Error al realizar check-in');
+      setError(t('qr.checkin_error'));
     }
   };
 
@@ -193,7 +195,7 @@ export const QRScanner: React.FC = () => {
     try {
       // Verificar que la reserva esté en check-in antes del check-out
       if (booking.status !== 'checked_in') {
-        setError('El huésped debe haber hecho check-in antes del check-out');
+        setError(t('qr.must_be_checked_in'));
         return;
       }
 
@@ -202,10 +204,10 @@ export const QRScanner: React.FC = () => {
       setBooking({ ...booking, status: 'completed' });
       
       // Mostrar mensaje de éxito
-      alert('Check-out realizado exitosamente. La reserva está ahora completada.');
+  alert(t('qr.checkout_success'));
     } catch (error) {
       console.error('Error during check-out:', error);
-      setError('Error al realizar check-out');
+      setError(t('qr.checkout_error'));
     }
   };
 
@@ -219,14 +221,14 @@ export const QRScanner: React.FC = () => {
     <Layout>
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Header */}
-        <div className="text-center">
-          <h1 className="text-2xl font-semibold text-gray-900 mb-2">
-            Escáner QR
-          </h1>
-          <p className="text-gray-600">
-            Escanea códigos QR de reservas para check-in/check-out
-          </p>
-        </div>
+            <div className="text-center">
+              <h1 className="text-2xl font-semibold text-gray-900 mb-2">
+                {t('qr.scanner_title')}
+              </h1>
+              <p className="text-gray-600">
+                {t('qr.scanner_description')}
+              </p>
+            </div>
 
         {/* Scanner Control */}
         <div className="card text-center">
@@ -240,33 +242,33 @@ export const QRScanner: React.FC = () => {
                       className="btn-primary flex items-center space-x-2"
                     >
                       <Camera className="h-5 w-5" />
-                      <span>Iniciar Escáner</span>
+                      <span>{t('qr.start_scanner')}</span>
                     </button>
                     <div className="flex items-center space-x-2">
-                      <label className="text-sm text-gray-600">Cámara:</label>
+                      <label className="text-sm text-gray-600">{t('qr.camera_label')}</label>
                       <select
                         value={selectedCamera || ''}
                         onChange={(e) => setSelectedCamera(e.target.value)}
                         className="border rounded-md px-2 py-1 text-sm"
                       >
-                        <option value="">Seleccionar cámara</option>
+                        <option value="">{t('qr.select_camera')}</option>
                         {cameras.map(c => (
                           <option key={c.id} value={c.id}>{c.label}</option>
                         ))}
                       </select>
-                      <button onClick={refreshCameras} className="btn-secondary px-2 py-1 text-sm">Refrescar cámaras</button>
+                      <button onClick={refreshCameras} className="btn-secondary px-2 py-1 text-sm">{t('qr.refresh_cameras')}</button>
                     </div>
                     <button
                       onClick={handleManualInput}
                       className="btn-secondary flex items-center space-x-2"
                     >
                       <Scan className="h-5 w-5" />
-                      <span>Entrada Manual</span>
+                      <span>{t('qr.manual_input')}</span>
                     </button>
                   </>
                 ) : (
                   <>
-                    <div className="text-sm text-gray-600">Escáner disponible sólo en dispositivos móviles. Usa la entrada manual.</div>
+                    <div className="text-sm text-gray-600">{t('qr.mobile_only')}</div>
                     <button
                       onClick={handleManualInput}
                       className="btn-secondary flex items-center space-x-2"
@@ -278,22 +280,22 @@ export const QRScanner: React.FC = () => {
                 )}
               </div>
               {isMobile && (
-                <p className="text-sm text-gray-500">
-                  Asegúrate de permitir el acceso a la cámara cuando se solicite
+                      <p className="text-sm text-gray-500">
+                  {t('qr.camera_permission')}
                 </p>
               )}
             </div>
           ) : (
             <div className="space-y-4">
               <p className="text-lg font-medium text-gray-900">
-                Escaneando...
+                {t('qr.scanning')}
               </p>
               <button
                 onClick={stopScanning}
                 className="btn-danger flex items-center space-x-2 mx-auto"
               >
                 <StopCircle className="h-5 w-5" />
-                <span>Detener</span>
+                <span>{t('qr.stop')}</span>
               </button>
             </div>
           )}
@@ -320,7 +322,7 @@ export const QRScanner: React.FC = () => {
         {loading && (
           <div className="card text-center">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto"></div>
-            <p className="mt-2 text-gray-600">Procesando código...</p>
+            <p className="mt-2 text-gray-600">{t('qr.processing_code')}</p>
           </div>
         )}
 
@@ -328,9 +330,9 @@ export const QRScanner: React.FC = () => {
         {scannedCode && !loading && (
           <div className="card">
             <div className="text-center space-y-4">
-              <div className="flex items-center justify-center space-x-2 text-green-700">
+                <div className="flex items-center justify-center space-x-2 text-green-700">
                 <CheckCircle className="h-5 w-5" />
-                <span className="font-medium">Código Escaneado</span>
+                <span className="font-medium">{t('qr.code_scanned')}</span>
               </div>
               <div className="bg-gray-100 p-3 rounded-lg">
                 <code className="text-sm">{scannedCode}</code>
@@ -343,18 +345,18 @@ export const QRScanner: React.FC = () => {
         {booking && (
           <div className="card">
             <h3 className="text-lg font-medium text-gray-900 mb-4">
-              Información de la Reserva
+              {t('bookings.detail_title')}
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="text-sm font-medium text-gray-500">
-                  Código de Confirmación:
+                  {t('bookings.detail.confirmation_label')}
                 </label>
                 <p className="text-sm text-gray-900">{booking.confirmation_code}</p>
               </div>
               <div>
                 <label className="text-sm font-medium text-gray-500">
-                  Fecha:
+                  {t('bookings.detail.date_label')}
                 </label>
                 <p className="text-sm text-gray-900">
                   {new Date(booking.date).toLocaleDateString()}
@@ -362,27 +364,27 @@ export const QRScanner: React.FC = () => {
               </div>
               <div>
                 <label className="text-sm font-medium text-gray-500">
-                  Habitación:
+                  {t('bookings.detail.room_label')}
                 </label>
-                <p className="text-sm text-gray-900">{booking.room_name || 'N/A'}</p>
+                <p className="text-sm text-gray-900">{booking.room_name || t('bookings.na')}</p>
               </div>
               <div>
                 <label className="text-sm font-medium text-gray-500">
-                  Huéspedes:
+                  {t('bookings.client.guests_label') || t('bookings.client.guests')}
                 </label>
                 <p className="text-sm text-gray-900">{booking.guests || 1}</p>
               </div>
               <div>
                 <label className="text-sm font-medium text-gray-500">
-                  Estado Actual:
+                  {t('bookings.detail.status_label')}
                 </label>
                 <span className={`status-badge status-${booking.status || 'pending'}`}>
-                  {booking.status || 'pending'}
+                  {t(`bookings.status.${booking.status}`) || booking.status}
                 </span>
               </div>
               <div>
                 <label className="text-sm font-medium text-gray-500">
-                  Pendiente por pagar:
+                  {t('bookings.detail.pending_label')}
                 </label>
                 <p className="text-sm text-gray-900">{(() => {
                   const total = booking.total_public_price ?? booking.hotel_price ?? booking.room?.standard_price ?? 0;
@@ -397,8 +399,8 @@ export const QRScanner: React.FC = () => {
             <div className="flex justify-center space-x-4 mt-6">
               {booking.status === 'pending' && (
                 <div className="text-center">
-                  <p className="text-yellow-600 mb-2">Esta reserva aún no ha sido confirmada por el hotel</p>
-                  <p className="text-sm text-gray-500">Debe confirmarla primero desde el dashboard de reservas</p>
+                  <p className="text-yellow-600 mb-2">{t('bookings.pending_alert')}</p>
+                  <p className="text-sm text-gray-500">{t('bookings.confirm_from_dashboard')}</p>
                 </div>
               )}
               
@@ -408,7 +410,7 @@ export const QRScanner: React.FC = () => {
                   className="btn-primary flex items-center space-x-2"
                 >
                   <CheckCircle className="h-4 w-4" />
-                  <span>Realizar Check-In</span>
+                  <span>{t('qr.checkin_button')}</span>
                 </button>
               )}
 
@@ -418,15 +420,15 @@ export const QRScanner: React.FC = () => {
                   className="btn-primary flex items-center space-x-2"
                 >
                   <CheckCircle className="h-4 w-4" />
-                  <span>Realizar Check-Out</span>
+                  <span>{t('qr.checkout_button')}</span>
                 </button>
               )}
 
               {booking.status === 'completed' && (
                 <div className="text-center">
                   <CheckCircle className="h-8 w-8 text-green-600 mx-auto mb-2" />
-                  <p className="text-green-700 font-medium">Reserva Completada</p>
-                  <p className="text-sm text-gray-500">El huésped ya hizo check-out</p>
+                  <p className="text-green-700 font-medium">{t('qr.completed_title')}</p>
+                  <p className="text-sm text-gray-500">{t('qr.completed_subtitle')}</p>
                 </div>
               )}
 
@@ -434,7 +436,7 @@ export const QRScanner: React.FC = () => {
                 onClick={resetScanner}
                 className="btn-secondary"
               >
-                Escanear Otro
+                {t('qr.scan_another')}
               </button>
             </div>
           </div>
@@ -442,13 +444,13 @@ export const QRScanner: React.FC = () => {
 
         {/* Instructions */}
         <div className="card bg-blue-50 border-blue-200">
-          <h4 className="font-medium text-blue-900 mb-2">Instrucciones:</h4>
+          <h4 className="font-medium text-blue-900 mb-2">{t('qr.instructions.title')}</h4>
           <ul className="text-sm text-blue-800 space-y-1">
-            <li>• Haz clic en "Iniciar Escáner" para activar la cámara</li>
-            <li>• Apunta la cámara hacia el código QR de la reserva</li>
-            <li>• El código se procesará automáticamente cuando se detecte</li>
-            <li>• Usa "Entrada Manual" si el código QR no se puede escanear</li>
-            <li>• Realiza check-in/check-out según el estado de la reserva</li>
+            <li>{t('qr.instructions.scan_start')}</li>
+            <li>{t('qr.instructions.aim_camera')}</li>
+            <li>{t('qr.instructions.auto_process')}</li>
+            <li>{t('qr.instructions.use_manual')}</li>
+            <li>{t('qr.instructions.checkin_checkout')}</li>
           </ul>
         </div>
       </div>

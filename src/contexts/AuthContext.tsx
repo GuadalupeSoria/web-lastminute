@@ -93,6 +93,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   };
 
   const value: AuthContextType = {
+    user: null,
+    session: null,
     admin,
     loading,
     signIn,

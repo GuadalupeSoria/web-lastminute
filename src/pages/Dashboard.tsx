@@ -1,76 +1,59 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import { Layout } from '../components/layout/Layout';
-import { 
-  Calendar, 
-  DollarSign, 
-  Users, 
+import {
+  Calendar,
+  Users,
   TrendingUp,
   MapPin,
   Phone,
   Mail,
-  Camera,
-  Upload
+  Edit
 } from 'lucide-react';
 import { 
   getHotelBookings, 
   getAllRoomsByHotelId,
-  updateHotel,
-  uploadImageToSupabase 
+  supabase
 } from '../lib/supabase';
+import { useNavigate } from 'react-router-dom';
 import type { Booking, Room } from '../types/database';
 
 export const Dashboard: React.FC = () => {
+  const { t } = useTranslation();
   const { admin } = useAuth();
+  const navigate = useNavigate();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isEditingHotel, setIsEditingHotel] = useState(false);
+
   interface HotelData {
     name: string;
     description: string;
     contact_phone: string;
     contact_email_public: string;
     country: string;
-    province: string;
-    location: string;
     city: string;
     latitude: number;
     longitude: number;
+    cover_image?: string;
+    image?: string[];
+    amenities?: string[];
   }
 
   const [hotelData, setHotelData] = useState<HotelData>({
-    name: admin?.hotel?.name || '',
-    description: admin?.hotel?.description || '',
-    contact_phone: admin?.hotel?.contact_phone || '',
-    contact_email_public: admin?.hotel?.contact_email_public || '',
-    country: admin?.hotel?.country || '',
-  province: admin?.hotel?.province || '',
-  location: admin?.hotel?.location || '',
-    city: admin?.hotel?.city || '',
-    latitude: admin?.hotel?.latitude || 0,
-    longitude: admin?.hotel?.longitude || 0,
+    name: '',
+    description: '',
+    contact_phone: '',
+    contact_email_public: '',
+    country: '',
+    city: '',
+    latitude: 0,
+    longitude: 0,
+    cover_image: '',
+    image: [],
+    amenities: [],
   });
-
-  // Static lists for country -> provinces -> locations (minimal example)
-  const countryData: Record<string, Record<string, string[]>> = {
-    España: {
-      'Madrid': ['Centro', 'Chamartín', 'Salamanca'],
-      'Barcelona': ['Eixample', 'Gràcia', 'Gòtic'],
-    },
-    Argentina: {
-      'Buenos Aires': ['Palermo', 'Recoleta', 'San Telmo'],
-      'Córdoba': ['Nueva Córdoba', 'Centro'],
-    },
-    México: {
-      'Ciudad de México': ['Polanco', 'Condesa', 'Roma'],
-      'Jalisco': ['Guadalajara Centro', 'Zapopan'],
-    }
-  };
-
-  const countries = Object.keys(countryData);
-  const provincesForCountry = (country: string) => Object.keys(countryData[country] || {});
-  const locationsForProvince = (country: string, province: string) => (countryData[country] && countryData[country][province]) || [];
 
   useEffect(() => {
     const loadDashboardData = async () => {
@@ -78,6 +61,29 @@ export const Dashboard: React.FC = () => {
 
       try {
         setLoading(true);
+        
+        // Load hotel data
+        const { data: hotelData, error: hotelError } = await supabase
+          .from('hotels')
+          .select('*')
+          .eq('id', admin.hotel_id)
+          .single();
+          
+        if (!hotelError && hotelData) {
+          setHotelData({
+            name: hotelData.name || '',
+            description: hotelData.description || '',
+            contact_phone: hotelData.contact_phone || '',
+            contact_email_public: hotelData.contact_email_public || '',
+            country: hotelData.country || '',
+            city: hotelData.city || '',
+            latitude: hotelData.latitude || 0,
+            longitude: hotelData.longitude || 0,
+            cover_image: hotelData.cover_image || '',
+            image: Array.isArray(hotelData.image) ? hotelData.image : [],
+            amenities: Array.isArray(hotelData.amenities) ? hotelData.amenities : [],
+          });
+        }
         
         // Load bookings
         const { data: bookingsData } = await getHotelBookings(admin.hotel_id);
@@ -100,47 +106,6 @@ export const Dashboard: React.FC = () => {
     loadDashboardData();
   }, [admin?.hotel_id]);
 
-  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file || !admin?.hotel_id) return;
-
-    try {
-      const fileName = `cover-${Date.now()}.${file.name.split('.').pop()}`;
-      const { data, error } = await uploadImageToSupabase(
-        file, 
-        'hotel-images', 
-        `${admin.hotel_id}/${fileName}`
-      );
-
-      if (error) {
-        console.error('Error uploading image:', error);
-        return;
-      }
-
-      if (data) {
-        // Update hotel with new cover image
-        await updateHotel(admin.hotel_id, { cover_image: data.url });
-        // Refresh page or update state
-        window.location.reload();
-      }
-    } catch (error) {
-      console.error('Error uploading image:', error);
-    }
-  };
-
-  const handleSaveHotel = async () => {
-    if (!admin?.hotel_id) return;
-
-    try {
-      await updateHotel(admin.hotel_id, hotelData);
-      setIsEditingHotel(false);
-      // Refresh page or update state
-      window.location.reload();
-    } catch (error) {
-      console.error('Error updating hotel:', error);
-    }
-  };
-
   if (loading) {
     return (
       <Layout>
@@ -157,22 +122,9 @@ export const Dashboard: React.FC = () => {
   const pendingBookings = bookings.filter(b => b.status === 'pending');
   // totalRevenue removed; revenue card no longer displayed
 
-  // Hotel type and normalized hotel object
-  type Hotel = {
-    name?: string;
-    description?: string;
-    contact_phone?: string;
-    contact_email_public?: string;
-    country?: string;
-    province?: string;
-    location?: string;
-    city?: string;
-    latitude?: number;
-    longitude?: number;
-    cover_image?: string;
-  };
 
-  const hotel = admin ? (admin as unknown as { hotel?: Hotel }).hotel || null : null;
+
+
 
   return (
     <Layout>
@@ -187,7 +139,7 @@ export const Dashboard: React.FC = () => {
               <div className="ml-5 w-0 flex-1">
                 <dl>
                   <dt className="text-sm font-medium text-gray-500 truncate">
-                    Reservas Hoy
+                    {t('dashboard.reservas_hoy')}
                   </dt>
                   <dd className="text-lg font-medium text-gray-900">
                     {todayBookings.length}
@@ -205,7 +157,7 @@ export const Dashboard: React.FC = () => {
               <div className="ml-5 w-0 flex-1">
                 <dl>
                   <dt className="text-sm font-medium text-gray-500 truncate">
-                    Pendientes
+                    {t('dashboard.pendientes')}
                   </dt>
                   <dd className="text-lg font-medium text-gray-900">
                     {pendingBookings.length}
@@ -225,7 +177,7 @@ export const Dashboard: React.FC = () => {
               <div className="ml-5 w-0 flex-1">
                 <dl>
                   <dt className="text-sm font-medium text-gray-500 truncate">
-                    Habitaciones
+                    {t('dashboard.habitaciones')}
                   </dt>
                   <dd className="text-lg font-medium text-gray-900">
                     {rooms.length}
@@ -240,188 +192,92 @@ export const Dashboard: React.FC = () => {
         <div className="card">
           <div className="flex items-center justify-between mb-6">
             <h3 className="text-lg font-medium text-gray-900">
-              Información del Hotel
+              {t('dashboard.informacion_hotel')}
             </h3>
             <button
-              onClick={() => setIsEditingHotel(!isEditingHotel)}
-              className="btn-primary"
+              onClick={() => navigate('/hotel')}
+              className="btn-primary flex items-center"
             >
-              {isEditingHotel ? 'Cancelar' : 'Editar'}
+              <Edit className="w-4 h-4 mr-2" />
+              {t('dashboard.gestionar_hotel')}
             </button>
           </div>
 
-          {isEditingHotel ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Nombre del Hotel
-                  </label>
-                  <input
-                    type="text"
-                    value={hotelData.name}
-                    onChange={(e) => setHotelData({...hotelData, name: e.target.value})}
-                    className="input-field mt-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Ciudad
-                  </label>
-                  <input
-                    type="text"
-                    value={hotelData.city}
-                    onChange={(e) => setHotelData({...hotelData, city: e.target.value})}
-                    className="input-field mt-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    País
-                  </label>
-                  <select
-                    value={hotelData.country}
-                    onChange={(e) => setHotelData({...hotelData, country: e.target.value, province: '', location: ''})}
-                    className="input-field mt-1"
-                  >
-                    <option value="">Seleccionar país</option>
-                    {countries.map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Provincia / Estado
-                  </label>
-                  <select
-                    value={hotelData.province}
-                    onChange={(e) => setHotelData({...hotelData, province: e.target.value, location: ''})}
-                    className="input-field mt-1"
-                  >
-                    <option value="">Seleccionar provincia</option>
-                    {provincesForCountry(hotelData.country).map(p => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Ubicación / Barrio
-                  </label>
-                  <select
-                    value={hotelData.location}
-                    onChange={(e) => setHotelData({...hotelData, location: e.target.value})}
-                    className="input-field mt-1"
-                  >
-                    <option value="">Seleccionar ubicación</option>
-                    {locationsForProvince(hotelData.country, hotelData.province).map(l => <option key={l} value={l}>{l}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Teléfono
-                  </label>
-                  <input
-                    type="text"
-                    value={hotelData.contact_phone}
-                    onChange={(e) => setHotelData({...hotelData, contact_phone: e.target.value})}
-                    className="input-field mt-1"
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700">
-                    Descripción
-                  </label>
-                  <textarea
-                    value={hotelData.description}
-                    onChange={(e) => setHotelData({...hotelData, description: e.target.value})}
-                    rows={3}
-                    className="input-field mt-1"
-                  />
-                </div>
-              </div>
-              <div className="flex space-x-2">
-                <button onClick={handleSaveHotel} className="btn-primary">
-                  Guardar Cambios
-                </button>
-                <button 
-                  onClick={() => setIsEditingHotel(false)} 
-                  className="btn-secondary"
-                >
-                  Cancelar
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-4">
-                <div className="flex items-center">
-                  <MapPin className="h-5 w-5 text-gray-400 mr-2" />
-                  <span className="text-gray-900">
-                    {hotel?.city}, {hotel?.country}
-                  </span>
-                </div>
-                <div className="flex items-center">
-                  <Phone className="h-5 w-5 text-gray-400 mr-2" />
-                  <span className="text-gray-900">
-                    {hotel?.contact_phone || 'No configurado'}
-                  </span>
-                </div>
-                <div className="flex items-center">
-                  <Mail className="h-5 w-5 text-gray-400 mr-2" />
-                  <span className="text-gray-900">
-                    {hotel?.contact_email_public || admin?.email}
-                  </span>
-                </div>
-              </div>
               <div>
                 <h4 className="text-sm font-medium text-gray-700 mb-2">
-                  Imagen de portada
+                  {hotelData?.name || t('dashboard.hotel_sin_nombre')}
                 </h4>
-                <div className="relative">
-                  {hotel?.cover_image ? (
-                    <img
-                      src={hotel.cover_image}
-                      alt="Hotel cover"
-                      className="w-full h-32 object-cover rounded-lg"
-                    />
-                  ) : (
-                    <div className="w-full h-32 bg-gray-200 rounded-lg flex items-center justify-center">
-                      <Camera className="h-8 w-8 text-gray-400" />
-                    </div>
-                  )}
-                  <label className="absolute bottom-2 right-2 bg-white p-2 rounded-full shadow-md cursor-pointer hover:bg-gray-50">
-                    <Upload className="h-4 w-4 text-gray-600" />
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleImageUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                <p className="text-gray-600 text-sm">
+                  {hotelData?.description || t('dashboard.sin_descripcion')}
+                </p>
+              </div>
+              <div className="flex items-center">
+                <MapPin className="h-5 w-5 text-gray-400 mr-2" />
+                <span className="text-gray-900">
+                  {hotelData?.city || t('dashboard.city')}, {hotelData?.country || t('dashboard.country')}
+                </span>
+              </div>
+              <div className="flex items-center">
+                <Phone className="h-5 w-5 text-gray-400 mr-2" />
+                <span className="text-gray-900">
+                  {hotelData?.contact_phone || t('dashboard.no_configured')}
+                </span>
+              </div>
+              <div className="flex items-center">
+                <Mail className="h-5 w-5 text-gray-400 mr-2" />
+                <span className="text-gray-900">
+                  {hotelData?.contact_email_public || admin?.email}
+                </span>
               </div>
             </div>
-          )}
+            <div>
+              <h4 className="text-sm font-medium text-gray-700 mb-2">{t('dashboard.cover_image')}</h4>
+              <div className="relative">
+                {hotelData?.cover_image ? (
+                  <img
+                    src={hotelData.cover_image}
+                    alt="Hotel cover"
+                    className="w-full h-32 object-cover rounded-lg"
+                  />
+                ) : (
+                  <div className="w-full h-32 bg-gray-200 rounded-lg flex items-center justify-center">
+                    <span className="text-gray-400">{t('dashboard.sin_imagen')}</span>
+                  </div>
+                )}
+              </div>
+              {hotelData?.image && hotelData.image.length > 0 && (
+                <div className="mt-2">
+                  <p className="text-xs text-gray-500">
+                    {t('dashboard.gallery_count', { count: hotelData.image.length })}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Recent Bookings */}
         <div className="card">
           <h3 className="text-lg font-medium text-gray-900 mb-6">
-            Reservas Recientes
+            {t('dashboard.recent_bookings')}
           </h3>
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Código
+                    {t('dashboard.code')}
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Fecha
+                    {t('dashboard.date')}
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Estado
+                    {t('dashboard.status')}
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Pendiente por pagar
+                    {t('dashboard.pending_payment')}
                   </th>
                 </tr>
               </thead>
@@ -435,9 +291,9 @@ export const Dashboard: React.FC = () => {
                       {new Date(booking.date).toLocaleDateString()}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`status-badge status-${booking.status}`}>
-                        {booking.status}
-                      </span>
+                        <span className={`status-badge status-${booking.status}`}>
+                          {t(`bookings.status.${booking.status}`) || booking.status}
+                        </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                       {(() => {

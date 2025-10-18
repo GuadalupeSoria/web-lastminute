@@ -1,0 +1,66 @@
+:root {
+  /* default (light) */
+  --bg: #F9FAFB;
+  --surface: #FFFFFF;
+  --surface-2: #F3F4F6;
+  --text: #111827;
+  --muted: #6B7280;
+  --muted-2: #9CA3AF;
+  --primary: #2563EB;
+  --accent: #F97316;
+  --border: rgba(148,163,184,0.12);
+  --success: #16A34A;
+  --danger: #DC2626;
+}
+
+[data-theme="dark"] {
+  --bg: #0B1220;
+  --surface: #0F1724;
+  --surface-2: #0B1220;
+  --text: #F3F4F6;
+  --muted: #9CA3AF;
+  --muted-2: #6B7280;
+  --primary: #60A5FA;
+  --accent: #FB923C;
+  --border: rgba(255,255,255,0.06);
+  --success: #34D399;
+  --danger: #FB7185;
+}
+
+/* utility to map to Tailwind colors could be added later */
+body {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+.card {
+  background-color: var(--surface);
+}
+
+/* Map a few Tailwind utility combinations to variable-driven colors so components using
+   text-gray-900 / bg-white / bg-gray-50 / text-gray-500 / text-gray-400 / text-blue-600
+   keep contrast under dark mode via CSS variables. This is a minimal compatibility layer. */
+
+.text-gray-900 { color: var(--text) !important; }
+.text-gray-500 { color: var(--muted) !important; }
+.text-gray-400 { color: var(--muted) !important; }
+.bg-white { background-color: var(--surface) !important; }
+.bg-gray-50 { background-color: var(--bg) !important; }
+.border-gray-200 { border-color: rgba(148,163,184,0.12) !important; }
+.hover\:bg-gray-50:hover { background-color: var(--bg) !important; }
+.text-blue-600 { color: var(--primary) !important; }
+.bg-blue-600 { background-color: var(--primary) !important; }
+.hover\:text-blue-800:hover { color: #1e40af !important; }
+
+/* New mappings for consistent tokens */
+.border { border-color: var(--border) !important; }
+.text-gray-700 { color: var(--muted-2) !important; }
+.text-green-600 { color: var(--success) !important; }
+.text-red-600 { color: var(--danger) !important; }
+.bg-surface-2 { background-color: var(--surface-2) !important; }
+.border-gray-300 { border-color: var(--border) !important; }
+.text-accent { color: var(--accent) !important; }
+.text-primary { color: var(--primary) !important; }
+.text-muted { color: var(--muted) !important; }
+.text-muted-2 { color: var(--muted-2) !important; }
+

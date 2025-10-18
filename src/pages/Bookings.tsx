@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
 import { Layout } from '../components/layout/Layout';
 import { 
@@ -12,32 +13,60 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { 
-  getHotelBookings,
   getAllHotelBookings,
   getBookingWithUserInfo,
   updateBookingStatus,
   getAdminNotifications,
-  getUnreadNotificationsCount,
   markNotificationAsRead,
-  processAutomaticCheckouts,
   getPendingBookings,
 } from '../lib/supabase';
 import type { Booking } from '../types/database';
 
+type UserInfo = {
+  id?: string;
+  first_name?: string;
+  last_name?: string;
+  full_name?: string;
+  email?: string;
+  phone?: string;
+  [key: string]: unknown;
+};
+
+type NotificationItem = {
+  id: string;
+  priority?: 'urgent' | 'normal' | string;
+  title?: string;
+  message?: string;
+  created_at?: string;
+  is_read?: boolean;
+};
+
 export const Bookings: React.FC = () => {
+  const { t } = useTranslation();
   const { admin } = useAuth();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [filteredBookings, setFilteredBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [dateFilter, setDateFilter] = useState<string>('all');
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
-  const [selectedBookingUser, setSelectedBookingUser] = useState<any>(null);
+  const [selectedBookingUser, setSelectedBookingUser] = useState<UserInfo | null>(null);
   const [loadingUserInfo, setLoadingUserInfo] = useState(false);
+  // Helper para obtener user id de un booking con validación de tipo
+  type BookingLike = Booking & { user?: { id?: string }; user_id?: string };
+  const getBookingUserId = (b: BookingLike | null): string | undefined => {
+    if (!b) return undefined;
+    if (typeof b.user_id === 'string') return b.user_id;
+    if (b.user && typeof b.user.id === 'string') return b.user.id;
+    return undefined;
+  };
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualCode, setManualCode] = useState('');
   
   // Estados para notificaciones
   const [pendingCount, setPendingCount] = useState(0);
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
 
   const loadNotificationsAndPending = useCallback(async () => {
@@ -47,8 +76,19 @@ export const Bookings: React.FC = () => {
     try {
       // Cargar notificaciones
       const { data: notifData } = await getAdminNotifications(hotelId);
-      if (notifData) {
-        setNotifications(notifData);
+      if (notifData && Array.isArray(notifData)) {
+        const mapped = (notifData as unknown[]).map(n => {
+          const item = n as Record<string, unknown>;
+          return {
+            id: String(item.id),
+            priority: typeof item.priority === 'string' ? item.priority : undefined,
+            title: typeof item.title === 'string' ? item.title : undefined,
+            message: typeof item.message === 'string' ? item.message : undefined,
+            created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
+            is_read: !!item.is_read,
+          } as NotificationItem;
+        });
+        setNotifications(mapped);
       }
 
       // Contar reservas pendientes
@@ -112,8 +152,73 @@ export const Bookings: React.FC = () => {
       filtered = filtered.filter(booking => booking.status === statusFilter);
     }
 
+    // Quick date filters
+    const today = new Date();
+    const toDateString = (d: Date) => d.toISOString().split('T')[0];
+    if (dateFilter === 'today') {
+      filtered = filtered.filter(b => toDateString(new Date(b.date)) === toDateString(today));
+    } else if (dateFilter === 'yesterday') {
+      const yesterday = new Date(today);
+      yesterday.setDate(today.getDate() - 1);
+      filtered = filtered.filter(b => toDateString(new Date(b.date)) === toDateString(yesterday));
+    } else if (dateFilter === '3days') {
+      const start = new Date(today);
+      start.setDate(today.getDate() - 2); // include today, yesterday and day before
+      filtered = filtered.filter(b => new Date(b.date) >= new Date(start.toISOString().split('T')[0]));
+    }
+
     setFilteredBookings(filtered);
-  }, [bookings, searchTerm, statusFilter]);
+  }, [bookings, searchTerm, statusFilter, dateFilter]);
+
+  // When a booking is selected, fetch the resolved user info (name, email, phone)
+  useEffect(() => {
+    let mounted = true;
+    const fetchUserInfo = async () => {
+      if (!selectedBooking) {
+        if (mounted) setSelectedBookingUser(null);
+        return;
+      }
+
+      try {
+        setLoadingUserInfo(true);
+        const result = await getBookingWithUserInfo(selectedBooking.id);
+        const { data, error } = result as { data?: unknown; error?: unknown };
+        if (error) {
+          console.error('Error fetching booking user info:', error);
+          if (mounted) setSelectedBookingUser(null);
+        } else if (mounted) {
+          // helper returns { booking, user }
+          if (data && typeof data === 'object') {
+            const dd = data as Record<string, unknown>;
+            const user = dd.user as Record<string, unknown> | undefined;
+            if (user) {
+              setSelectedBookingUser({
+                id: typeof user.id === 'string' ? user.id : undefined,
+                first_name: typeof user.first_name === 'string' ? user.first_name : undefined,
+                last_name: typeof user.last_name === 'string' ? user.last_name : undefined,
+                full_name: typeof user.full_name === 'string' ? user.full_name : undefined,
+                email: typeof user.email === 'string' ? user.email : undefined,
+                phone: typeof user.phone === 'string' ? user.phone : undefined,
+              });
+            } else {
+              setSelectedBookingUser(null);
+            }
+          } else {
+            setSelectedBookingUser(null);
+          }
+        }
+      } catch (err) {
+        console.error('Unexpected error fetching booking user info:', err);
+        if (mounted) setSelectedBookingUser(null);
+      } finally {
+        if (mounted) setLoadingUserInfo(false);
+      }
+    };
+
+    fetchUserInfo();
+
+    return () => { mounted = false; };
+  }, [selectedBooking]);
 
   // Ajustar el tipo de newStatus para que sea BookingStatus | null
   const handleStatusUpdate = async (bookingId: string, newStatus: Booking['status'] | null) => {
@@ -131,6 +236,23 @@ export const Bookings: React.FC = () => {
       }
     } catch (error) {
       console.error('Error updating booking status:', error);
+    }
+  };
+
+  const handleManualCheckIn = async () => {
+    if (!manualCode.trim()) return alert(t('bookings.enter_code'));
+    try {
+      // find booking by confirmation_code
+      const matched = bookings.find(b => b.confirmation_code.toLowerCase() === manualCode.trim().toLowerCase());
+      if (!matched) return alert('Código no encontrado');
+      if (matched.status !== 'confirmed') return alert(t('bookings.only_confirmed_checkin'));
+      await handleStatusUpdate(matched.id, 'checked_in');
+      alert(t('bookings.check_in_done'));
+      setShowManualModal(false);
+      setManualCode('');
+    } catch (error) {
+      console.error('Error manual check-in:', error);
+      alert(t('bookings.check_in_error'));
     }
   };
 
@@ -165,10 +287,10 @@ export const Bookings: React.FC = () => {
               <AlertTriangle className="h-5 w-5 text-orange-400 mr-3" />
               <div className="flex-1">
                 <h3 className="text-sm font-medium text-orange-800">
-                  {pendingCount} reserva{pendingCount > 1 ? 's' : ''} pendiente{pendingCount > 1 ? 's' : ''} de confirmación
+                  {pendingCount} {t('bookings.pending_alert')}
                 </h3>
                 <p className="mt-1 text-sm text-orange-700">
-                  Tienes reservas esperando tu confirmación. Los pagos están retenidos hasta que las confirmes o canceles.
+                  {t('bookings.view_details')}
                 </p>
               </div>
               <button
@@ -176,7 +298,7 @@ export const Bookings: React.FC = () => {
                 className="ml-4 bg-orange-100 hover:bg-orange-200 text-orange-800 px-3 py-1 rounded-md text-sm font-medium transition-colors"
               >
                 <Bell className="h-4 w-4 inline mr-1" />
-                Ver detalles
+                {t('bookings.view_details')}
               </button>
             </div>
           </div>
@@ -207,7 +329,7 @@ export const Bookings: React.FC = () => {
                         {notification.message}
                       </p>
                       <p className="mt-1 text-xs text-gray-400">
-                        {new Date(notification.created_at).toLocaleString()}
+                        {notification.created_at ? new Date(notification.created_at).toLocaleString() : ''}
                       </p>
                     </div>
                     {!notification.is_read && (
@@ -235,7 +357,7 @@ export const Bookings: React.FC = () => {
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
                 <input
                   type="text"
-                  placeholder="Buscar por código de confirmación o habitación..."
+                  placeholder={t('bookings.search_placeholder')}
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="input-field pl-10"
@@ -249,13 +371,22 @@ export const Bookings: React.FC = () => {
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="input-field"
               >
-             <option value="all">Todos los estados</option>
-             <option value="pending">Pendientes de confirmación</option>
-             <option value="confirmed">Confirmadas (listas para check-in)</option>
-             <option value="checked_in">En curso (huéspedes en hotel)</option>
-             <option value="completed">Completadas (histórico)</option>
-                <option value="cancelled">Canceladas</option>
+         <option value="all">{t('bookings.all_statuses')}</option>
+         <option value="pending">{t('bookings.pending')}</option>
+         <option value="confirmed">{t('bookings.confirmed')}</option>
+         <option value="checked_in">{t('bookings.checked_in')}</option>
+         <option value="completed">{t('bookings.completed')}</option>
+           <option value="cancelled">{t('bookings.cancelled')}</option>
               </select>
+              <div className="ml-4 flex items-center gap-2">
+                <button onClick={() => setDateFilter('all')} className={`px-2 py-1 rounded ${dateFilter === 'all' ? 'bg-gray-200' : ''}`}>Todos</button>
+                <button onClick={() => setDateFilter('today')} className={`px-2 py-1 rounded ${dateFilter === 'today' ? 'bg-gray-200' : ''}`}>{t('bookings.filter.today')}</button>
+                <button onClick={() => setDateFilter('yesterday')} className={`px-2 py-1 rounded ${dateFilter === 'yesterday' ? 'bg-gray-200' : ''}`}>{t('bookings.filter.yesterday')}</button>
+                <button onClick={() => setDateFilter('3days')} className={`px-2 py-1 rounded ${dateFilter === '3days' ? 'bg-gray-200' : ''}`}>{t('bookings.filter.3days')}</button>
+              </div>
+              <div className="ml-4">
+                <button onClick={() => setShowManualModal(true)} className="btn-secondary">{t('bookings.manual_input')}</button>
+              </div>
             </div>
           </div>
         </div>
@@ -265,29 +396,29 @@ export const Bookings: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Código de Confirmación
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Fecha
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Habitación
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Huéspedes
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Estado
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Pendiente por pagar
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Acciones
-                  </th>
-                </tr>
+                        <tr>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            {t('bookings.table.confirmation')}
+                          </th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            {t('bookings.table.date')}
+                          </th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            {t('bookings.table.room')}
+                          </th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            {t('bookings.table.guests')}
+                          </th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            {t('bookings.table.status')}
+                          </th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            {t('bookings.table.pending_payment')}
+                          </th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            {t('bookings.table.actions')}
+                          </th>
+                        </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {filteredBookings.map((booking) => (
@@ -302,14 +433,14 @@ export const Bookings: React.FC = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {booking.room_name || 'N/A'}
+                      {booking.room_name || t('bookings.na')}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {booking.guests || 1} persona{(booking.guests || 1) > 1 ? 's' : ''}
+                      {booking.guests || 1} {t('bookings.person', { count: booking.guests || 1 })}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span className={`status-badge ${getStatusColor(booking.status || 'pending')}`}>
-                        {booking.status || 'pending'}
+                        {t(`bookings.status.${booking.status || 'pending'}`) || (booking.status || 'pending')}
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
@@ -339,7 +470,7 @@ export const Bookings: React.FC = () => {
                           <button
                             onClick={() => handleStatusUpdate(booking.id, 'cancelled')}
                             className="text-red-600 hover:text-red-900"
-                            title="Cancelar"
+                            title={t('bookings.cancel')}
                           >
                             <XCircle className="h-4 w-4" />
                           </button>
@@ -373,9 +504,9 @@ export const Bookings: React.FC = () => {
           {filteredBookings.length === 0 && (
             <div className="text-center py-8">
               <Calendar className="mx-auto h-12 w-12 text-gray-400" />
-              <h3 className="mt-2 text-sm font-medium text-gray-900">Sin reservas</h3>
+              <h3 className="mt-2 text-sm font-medium text-gray-900">{t('bookings.empty_title')}</h3>
               <p className="mt-1 text-sm text-gray-500">
-                No se encontraron reservas con los filtros aplicados.
+                {t('bookings.empty_description')}
               </p>
               {/* Debug block: show admin and bookings raw to help diagnose missing data */}
               <div className="mt-4 text-left text-xs text-gray-600 bg-gray-50 p-3 rounded">
@@ -396,33 +527,33 @@ export const Bookings: React.FC = () => {
             <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
               <div className="mt-3">
                 <h3 className="text-lg font-medium text-gray-900 mb-4">
-                  Detalles de la Reserva
+                  {t('bookings.detail_title')}
                 </h3>
                 <div className="space-y-3">
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Código de Confirmación:</label>
+                    <label className="text-sm font-medium text-gray-500">{t('bookings.detail.confirmation_label')}</label>
                     <p className="text-sm text-gray-900">{selectedBooking.confirmation_code}</p>
                   </div>
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Fecha:</label>
+                    <label className="text-sm font-medium text-gray-500">{t('bookings.detail.date_label')}</label>
                     <p className="text-sm text-gray-900">{new Date(selectedBooking.date).toLocaleDateString()}</p>
                   </div>
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Habitación:</label>
+                    <label className="text-sm font-medium text-gray-500">{t('bookings.detail.room_label')}</label>
                     <p className="text-sm text-gray-900">{selectedBooking.room_name || 'N/A'}</p>
                   </div>
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Huéspedes:</label>
+                    <label className="text-sm font-medium text-gray-500">{t('bookings.detail.guests_label')}</label>
                     <p className="text-sm text-gray-900">{selectedBooking.guests || 1}</p>
                   </div>
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Estado:</label>
+                    <label className="text-sm font-medium text-gray-500">{t('bookings.detail.status_label')}</label>
                     <span className={`ml-2 status-badge ${getStatusColor(selectedBooking.status || 'pending')}`}>
                       {selectedBooking.status || 'pending'}
                     </span>
                   </div>
                   <div>
-                    <label className="text-sm font-medium text-gray-500">Pendiente por pagar:</label>
+                    <label className="text-sm font-medium text-gray-500">{t('bookings.detail.pending_label')}</label>
                         <p className="text-sm text-gray-900">{(() => {
                           const total = selectedBooking.total_public_price ?? selectedBooking.hotel_price ?? selectedBooking.room?.standard_price ?? 0;
                           const paid = selectedBooking.price_paid ?? 0;
@@ -433,38 +564,93 @@ export const Bookings: React.FC = () => {
                   
                   {/* Información de Contacto del Cliente */}
                   <div className="border-t pt-3 mt-3">
-                    <h4 className="text-sm font-medium text-gray-700 mb-2">Información del Cliente</h4>
+                    <h4 className="text-sm font-medium text-gray-700 mb-2">{t('bookings.detail.client_info')}</h4>
                     <div className="bg-blue-50 p-3 rounded-lg">
-                      <div className="mb-2">
-                        <label className="text-sm font-medium text-gray-500">ID del Cliente:</label>
-                        <p className="text-sm text-gray-900 font-mono">{selectedBooking.user_id}</p>
-                      </div>
-                      <p className="text-xs text-blue-700">
-                        💡 <strong>Nota:</strong> Para contactar al cliente, utiliza canales externos a la plataforma. 
-                        Puedes usar el teléfono del hotel o email para comunicarte directamente.
-                      </p>
+                      {loadingUserInfo ? (
+                        <div className="text-sm text-gray-500">{t('bookings.loading_client_info')}</div>
+                      ) : (
+                        <div>
+                          {selectedBookingUser || selectedBooking ? (
+                            <div className="space-y-2">
+                              <div>
+                                <label className="text-sm font-medium text-gray-500">{t('bookings.client.first_name')}</label>
+                                <p className="text-sm text-gray-900">
+                                  {selectedBooking?.user_first_name || selectedBookingUser?.first_name || selectedBooking?.user_full_name || selectedBookingUser?.full_name || '—'}
+                                </p>
+                              </div>
+                              <div>
+                                <label className="text-sm font-medium text-gray-500">{t('bookings.client.last_name')}</label>
+                                <p className="text-sm text-gray-900">{selectedBooking?.user_last_name || selectedBookingUser?.last_name || '—'}</p>
+                              </div>
+                              <div>
+                                <label className="text-sm font-medium text-gray-500">{t('bookings.client.email')}</label>
+                                <p className="text-sm text-gray-900">{selectedBooking?.user_email || selectedBookingUser?.email || '—'}</p>
+                              </div>
+                              <div>
+                                <label className="text-sm font-medium text-gray-500">{t('bookings.client.phone')}</label>
+                                <p className="text-sm text-gray-900">{selectedBooking?.user_phone || selectedBookingUser?.phone || '—'}</p>
+                              </div>
+                            </div>
+                          ) : (
+                            <div>
+                              <label className="text-sm font-medium text-gray-500">ID del Cliente:</label>
+                              <p className="text-sm text-gray-900 font-mono">{getBookingUserId(selectedBooking) ?? '—'}</p>
+                            </div>
+                          )}
+                          <p className="text-xs text-blue-700 mt-2">
+                            💡 <strong>{t('bookings.note_label')}</strong> {t('bookings.note_text')}
+                          </p>
+                        </div>
+                      )}
                     </div>
                   </div>
                   {selectedBooking.check_in_time && (
                     <div>
-                      <label className="text-sm font-medium text-gray-500">Check-in:</label>
+                      <label className="text-sm font-medium text-gray-500">{t('bookings.checkin_label')}</label>
                       <p className="text-sm text-gray-900">{selectedBooking.check_in_time}</p>
                     </div>
                   )}
                   {selectedBooking.check_out_time && (
                     <div>
-                      <label className="text-sm font-medium text-gray-500">Check-out:</label>
+                      <label className="text-sm font-medium text-gray-500">{t('bookings.checkout_label')}</label>
                       <p className="text-sm text-gray-900">{selectedBooking.check_out_time}</p>
+                    </div>
+                  )}
+                  {selectedBooking.hotel?.checkout_time && (
+                    <div>
+                      <label className="text-sm font-medium text-gray-500">Horario de Check-out del Hotel:</label>
+                      <p className="text-sm text-gray-900">{selectedBooking.hotel.checkout_time}</p>
                     </div>
                   )}
                 </div>
                 <div className="flex justify-end space-x-2 mt-6">
-                  <button
-                    onClick={() => setSelectedBooking(null)}
-                    className="btn-secondary"
-                  >
-                    Cerrar
-                  </button>
+                      <button
+                        onClick={() => setSelectedBooking(null)}
+                        className="btn-secondary"
+                      >
+                        {t('bookings.close')}
+                      </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Manual Input Modal */}
+        {showManualModal && (
+          <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+            <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+              <div className="mt-3">
+                <h3 className="text-lg font-medium text-gray-900 mb-4">{t('bookings.manual_title')}</h3>
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-sm font-medium text-gray-500">{t('bookings.manual_confirmation_label')}</label>
+                    <input type="text" value={manualCode} onChange={(e) => setManualCode(e.target.value)} className="input-field" />
+                  </div>
+                </div>
+                <div className="flex justify-end space-x-2 mt-6">
+                  <button onClick={() => setShowManualModal(false)} className="btn-secondary">{t('bookings.cancel')}</button>
+                  <button onClick={handleManualCheckIn} className="btn-primary">{t('bookings.manual_check_in_button')}</button>
                 </div>
               </div>
             </div>

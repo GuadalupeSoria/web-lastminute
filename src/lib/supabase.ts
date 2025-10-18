@@ -23,6 +23,23 @@ export const signUp = async (email: string, password: string, fullName?: string)
       },
     },
   });
+  // If signup succeeded and we have a user id, ensure a profile row exists with the provided full name
+  try {
+    const userId = data?.user?.id;
+    if (userId) {
+          try {
+            // use untyped client for tables not in generated Database types
+            const clientAny = supabase as unknown as { from: (table: string) => unknown };
+            // runtime untyped call to profiles table
+            await (clientAny.from('profiles') as unknown as { upsert: (v: unknown) => unknown }).upsert({ id: userId, full_name: fullName || null, email });
+      } catch (upsertErr) {
+        console.warn('Profile upsert after signUp failed:', upsertErr);
+      }
+    }
+  } catch {
+    // ignore any other errors
+  }
+
   return { data, error };
 };
 
@@ -138,17 +155,42 @@ export const getHotelBookings = async (hotelId: string) => {
 
 // Función para obtener booking con información del usuario
 export const getBookingWithUserInfo = async (bookingId: string) => {
-  const { data, error } = await supabase
+  // First fetch booking with hotel
+  const { data: bookingData, error: bookingError } = await supabase
     .from('bookings')
-    .select(`
-      *,
-      hotel:hotels(*),
-      user:auth.users(email, user_metadata)
-    `)
+    .select(`*, hotel:hotels(*)`)
     .eq('id', bookingId)
     .single();
-  
-  return { data, error };
+
+  if (bookingError) return { data: null, error: bookingError };
+  if (!bookingData) return { data: null, error: { message: 'Booking not found' } };
+
+  // Resolve user info from profiles (preferred) or auth.users
+  const userId = bookingData.user_id;
+  let userInfo: Record<string, unknown> | null = null;
+  if (userId) {
+    try {
+      // Try profiles table
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const unsafeFrom = (table: string) => (supabase as unknown as any).from(table);
+      const { data: profilesData } = await unsafeFrom('profiles').select('id, first_name, last_name, full_name, email, phone').eq('id', userId).single() as { data?: Record<string, unknown> };
+
+      if (profilesData) {
+        userInfo = profilesData as Record<string, unknown>;
+      } else {
+        // Fallback to auth.users
+        const { data: usersData } = await unsafeFrom('auth.users').select('id, email').eq('id', userId).single() as { data?: Record<string, unknown> };
+        if (usersData) {
+          userInfo = usersData as Record<string, unknown>;
+        }
+      }
+    } catch (err) {
+      // ignore lookup errors
+      console.warn('Could not resolve user profile for booking', bookingId, err);
+    }
+  }
+
+  return { data: { booking: bookingData, user: userInfo }, error: null };
 };
 
 export const updateBookingStatus = async (bookingId: string, status: Booking['status']) => {
@@ -470,15 +512,14 @@ export const deleteImageFromSupabase = async (bucket: string, path: string) => {
 export const confirmBookingAndReleasePayment = async (bookingId: string) => {
   try {
     // Usar la función RPC que maneja todo el flujo correctamente
-    const { data, error } = await supabase.rpc('confirm_booking_and_release_deposit', {
-      booking_id_param: bookingId
-    });
+    const { data, error } = await typedRpc('confirm_booking_and_release_deposit', { booking_id_param: bookingId });
 
     if (error) throw error;
     
     return data;
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Error desconocido' };
+    const message = error instanceof Error ? error.message : 'Error desconocido';
+    return { success: false, error: message };
   }
 };
 
@@ -486,16 +527,22 @@ export const confirmBookingAndReleasePayment = async (bookingId: string) => {
 export const processCheckIn = async (bookingId: string) => {
   try {
     // Usar la función RPC para check-in
-    const { data, error } = await supabase.rpc('process_check_in', {
-      booking_id_param: bookingId
-    });
+    const { data, error } = await typedRpc('process_check_in', { booking_id_param: bookingId });
 
     if (error) throw error;
     
     return data;
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Error desconocido' };
+    const message = error instanceof Error ? error.message : 'Error desconocido';
+    return { success: false, error: message };
   }
+};
+
+// small helper to call RPCs when Database.Functions are not fully typed
+type RpcResponse = { data: unknown; error: unknown };
+interface RpcClient { rpc: (name: string, params?: Record<string, unknown>) => Promise<RpcResponse>; }
+const typedRpc = async (name: string, params?: Record<string, unknown>) => {
+  return (supabase as unknown as RpcClient).rpc(name, params);
 };
 
 // Cancelar reserva por parte del usuario
@@ -530,13 +577,18 @@ export const cancelBookingByUser = async (bookingId: string, reason: string) => 
     if (updateError) throw updateError;
 
     // 3. Si hay reembolso, crear registro de transacción (solo del depósito)
+    let refundAmount = 0;
     if (canRefund) {
+      type BookingWithDeposit = Booking & { deposit_amount?: number | null };
+      const b = booking as unknown as BookingWithDeposit;
+      refundAmount = b.deposit_amount ?? (booking.price_paid * 0.10);
+
       const { error: refundError } = await supabase
         .from('app_transactions')
         .insert({
           booking_id: bookingId,
           transaction_type: 'refund',
-          amount: booking.deposit_amount || booking.price_paid * 0.10, // Solo reembolsar el depósito
+          amount: refundAmount, // Solo reembolsar el depósito
           description: `Reembolso de depósito (10%) por cancelación de usuario: ${reason}`
         });
 
@@ -563,13 +615,14 @@ export const cancelBookingByUser = async (bookingId: string, reason: string) => 
       success: true, 
       booking, 
       canRefund,
-      refundAmount: canRefund ? (booking.deposit_amount || booking.price_paid * 0.10) : 0,
+  refundAmount: canRefund ? refundAmount : 0,
       message: canRefund 
         ? 'Reserva cancelada con reembolso del depósito (10%)'
         : 'Reserva cancelada sin reembolso (ya estaba confirmada)'
     };
   } catch (error) {
-    return { success: false, error: error.message };
+    const message = error instanceof Error ? error.message : String(error);
+    return { success: false, error: message };
   }
 };
 
@@ -660,11 +713,12 @@ export const processAutomaticCheckouts = async () => {
     const today = now.toISOString().split('T')[0];
     
     // Buscar reservas que están en check-in del día anterior o anteriores
+    // Also fetch hotel's checkout_time so we can compute exact checkout datetime
     const { data: bookingsToCheckout, error: fetchError } = await supabase
       .from('bookings')
-      .select('*')
+      .select(`*, hotel:hotels(checkout_time, id)`) 
       .eq('status', 'checked_in')
-      .lt('date', today); // Fecha de la reserva es anterior a hoy
+      .order('date', { ascending: true });
 
     if (fetchError) {
       console.error('Error fetching bookings for auto-checkout:', fetchError);
@@ -681,6 +735,32 @@ export const processAutomaticCheckouts = async () => {
     // Procesar cada reserva
     for (const booking of bookingsToCheckout) {
       try {
+        // Decide if booking should be checked out now.
+        // If hotel.checkout_time exists, combine booking.date + checkout_time to compute checkout datetime.
+        let shouldCheckout = false;
+
+        const bookingDate = booking.date ? new Date(booking.date) : null;
+        const hotelCheckoutTime = booking?.hotel?.checkout_time;
+
+        if (!bookingDate) {
+          // fallback: if booking.date is missing, consider it eligible
+          shouldCheckout = true;
+        } else if (hotelCheckoutTime) {
+          // hotelCheckoutTime expected in 'HH:MM' format
+          const [hours, minutes] = (hotelCheckoutTime || '00:00').split(':').map((v: string) => parseInt(v, 10));
+          const checkoutDateTime = new Date(bookingDate);
+          checkoutDateTime.setHours(isNaN(hours) ? 0 : hours, isNaN(minutes) ? 0 : minutes, 0, 0);
+          if (checkoutDateTime.getTime() <= now.getTime()) shouldCheckout = true;
+        } else {
+          // No hotel checkout time: default behaviour - checkout if booking.date < today
+          const bookingDay = bookingDate.toISOString().split('T')[0];
+          if (bookingDay < today) shouldCheckout = true;
+        }
+
+        if (!shouldCheckout) {
+          continue;
+        }
+
         // Actualizar a completed
         const { error: updateError } = await supabase
           .from('bookings')
@@ -734,4 +814,155 @@ export const getAllHotelBookings = async (hotelId: string) => {
   if (error) return { data, error };
   
   return { data: data as Booking[], error: null };
+};
+
+// Ratings helpers
+export const getHotelRatings = async (hotelId: string, limit: number = 20, offset: number = 0) => {
+  // Fetch ratings page
+  const start = offset;
+  const end = Math.max(offset + limit - 1, offset);
+  const { data, error } = await supabase
+    .from('hotel_ratings')
+    .select('*')
+    .eq('hotel_id', hotelId)
+    .order('created_at', { ascending: false })
+    .range(start, end);
+
+  if (error) return { data: null, error };
+
+  interface RatingRow {
+    id: string;
+    user_id?: string | null;
+    rating?: number;
+    comment?: string | null;
+    created_at?: string | null;
+    user_display_name?: string | null;
+    user_email?: string | null;
+    user_first_name?: string | null;
+    user_last_name?: string | null;
+    user_full_name?: string | null;
+  }
+  const rows = (data || []) as RatingRow[];
+
+    // helper to perform untyped .from calls for tables not present in Database types
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const unsafeFrom = (table: string) => (supabase as unknown as any).from(table);
+
+    const userIds = Array.from(new Set(rows.map(r => r.user_id).filter(Boolean)));
+  interface ProfileLookup { username?: string | null; email?: string | null; first_name?: string | null; last_name?: string | null; full_name?: string | null }
+  let usersMap: Record<string, ProfileLookup> = {};
+    if (userIds.length > 0) {
+      try {
+        interface ProfileRow { id: string; username?: string | null; email?: string | null; first_name?: string | null; last_name?: string | null; full_name?: string | null }
+  // Request richer profile fields in case username is absent but names exist
+        const { data: profilesData } = await unsafeFrom('profiles').select('id, first_name, last_name, full_name, username, email').in('id', userIds) as { data?: ProfileRow[] };
+
+        if (profilesData && profilesData.length > 0) {
+          usersMap = Object.fromEntries((profilesData).map((p: ProfileRow) => [p.id, {
+            username: p.username || undefined,
+            email: p.email || undefined,
+            first_name: p.first_name || undefined,
+            last_name: p.last_name || undefined,
+            full_name: p.full_name || undefined,
+          } as ProfileLookup]));
+        } else {
+          // If profiles table is empty for these users, try reading auth.users and parse raw_user_meta_data
+          interface AuthUserRow { id: string; email?: string | null; raw_user_meta_data?: unknown }
+          const { data: usersData } = await unsafeFrom('auth.users').select('id, email, raw_user_meta_data').in('id', userIds) as { data?: AuthUserRow[] };
+          if (usersData && usersData.length > 0) {
+            usersMap = Object.fromEntries((usersData).map((u: AuthUserRow) => {
+              // parse raw_user_meta_data which may contain display_name, full_name, username, name, etc.
+              let parsed: unknown = {};
+              try {
+                parsed = typeof u.raw_user_meta_data === 'string' ? JSON.parse(u.raw_user_meta_data) : (u.raw_user_meta_data || {});
+              } catch {
+                parsed = u.raw_user_meta_data || {};
+              }
+              const parsedObj = typeof parsed === 'object' && parsed !== null ? parsed as Record<string, unknown> : {} as Record<string, unknown>;
+              const username = (typeof parsedObj.username === 'string' && parsedObj.username) as string | undefined
+                || (typeof parsedObj.display_name === 'string' && parsedObj.display_name) as string | undefined
+                || (typeof parsedObj.full_name === 'string' && parsedObj.full_name) as string | undefined
+                || (typeof parsedObj.name === 'string' && parsedObj.name) as string | undefined;
+              const full_name = (typeof parsedObj.full_name === 'string' && parsedObj.full_name) as string | undefined
+                || (typeof parsedObj.name === 'string' && parsedObj.name) as string | undefined;
+              return [u.id, {
+                email: u.email || undefined,
+                username: username || undefined,
+                full_name: full_name || undefined,
+                first_name: typeof parsedObj.first_name === 'string' ? parsedObj.first_name as string : undefined,
+                last_name: typeof parsedObj.last_name === 'string' ? parsedObj.last_name as string : undefined,
+              } as ProfileLookup];
+            }));
+          }
+        }
+      } catch {
+        // ignore lookup errors
+      }
+    }
+
+  const mapped = rows.map(r => {
+    const uid = r.user_id ?? '';
+    const baseUser = uid ? (usersMap[uid] || null) : null;
+    // Persisted display fields from rating row
+    const persistedDisplay = r.user_display_name || r.user_full_name || undefined;
+
+    interface UserOut {
+      username?: string | null;
+      email?: string | null;
+      first_name?: string | null;
+      last_name?: string | null;
+      full_name?: string | null;
+      user_display_name?: string | null;
+      user_first_name?: string | null;
+      user_last_name?: string | null;
+      user_full_name?: string | null;
+    }
+
+    // Build a user object that merges profile/auth lookup and persisted fields from the rating row.
+    // This ensures mobile/web consumers that read `user.user_display_name` or `user.username` find the value.
+    const user: UserOut | null = ((): UserOut | null => {
+      const u: UserOut = {} as UserOut;
+      if (baseUser) {
+        if (baseUser.username) u.username = baseUser.username;
+        if (baseUser.email) u.email = baseUser.email;
+        if (baseUser.first_name) u.first_name = baseUser.first_name;
+        if (baseUser.last_name) u.last_name = baseUser.last_name;
+        if (baseUser.full_name) u.full_name = baseUser.full_name;
+      }
+
+      // copy persisted rating fields into both prefixed and non-prefixed places
+      if (r.user_display_name) u.user_display_name = r.user_display_name;
+      if (r.user_first_name) u.user_first_name = r.user_first_name;
+      if (r.user_last_name) u.user_last_name = r.user_last_name;
+      if (r.user_full_name) u.user_full_name = r.user_full_name;
+
+      // Also make non-prefixed names available for web consumers
+      if (!u.first_name && r.user_first_name) u.first_name = r.user_first_name;
+      if (!u.last_name && r.user_last_name) u.last_name = r.user_last_name;
+      if (!u.full_name && r.user_full_name) u.full_name = r.user_full_name;
+
+      // If we don't have a username yet but we have a persisted display value, use it (avoid emails)
+      if (!u.username && persistedDisplay && typeof persistedDisplay === 'string' && !persistedDisplay.includes('@')) {
+        u.username = persistedDisplay;
+      }
+
+      // If user object ended up empty, return null
+  const candidates = [u.username, u.email, u.first_name, u.last_name, u.full_name, u.user_display_name, u.user_first_name, u.user_last_name, u.user_full_name];
+  const hasAny = candidates.some(v => v !== undefined && v !== null && v !== '');
+  return hasAny ? u : null;
+    })();
+
+    return {
+      ...r,
+      user,
+      user_display_name: typeof r.user_display_name === 'string' ? r.user_display_name : undefined,
+      user_email: typeof r.user_email === 'string' ? r.user_email : undefined,
+      user_first_name: typeof r.user_first_name === 'string' ? r.user_first_name : undefined,
+      user_last_name: typeof r.user_last_name === 'string' ? r.user_last_name : undefined,
+      user_full_name: typeof r.user_full_name === 'string' ? r.user_full_name : undefined,
+    };
+  });
+  // TEMP DEBUG: print rows and mapped result to help troubleshooting in the browser console
+  // Removed debug logs
+  return { data: mapped, error: null };
 };

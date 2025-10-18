@@ -6,9 +6,11 @@ import {
   Settings, 
   LogOut,
   Hotel,
+  Building2,
   Scan
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -17,13 +19,15 @@ interface LayoutProps {
 export const Layout: React.FC<LayoutProps> = ({ children }) => {
   const { admin, signOut } = useAuth();
   const location = useLocation();
+  const { t } = useTranslation();
 
   const navigation = [
-    { name: 'Dashboard', href: '/dashboard', icon: Home },
-    { name: 'Reservas', href: '/bookings', icon: Calendar },
-    { name: 'Habitaciones', href: '/rooms', icon: Hotel },
-  { name: 'QR Scanner', href: '/qr-scanner', icon: Scan },
-    { name: 'Configuración', href: '/settings', icon: Settings },
+    { name: t('layout.nav.dashboard'), href: '/dashboard', icon: Home },
+    { name: t('layout.nav.hotel'), href: '/hotel', icon: Building2 },
+    { name: t('layout.nav.bookings'), href: '/bookings', icon: Calendar },
+    { name: t('layout.nav.rooms'), href: '/rooms', icon: Hotel },
+    { name: t('layout.nav.qr_scanner'), href: '/qr-scanner', icon: Scan },
+    { name: t('layout.nav.settings'), href: '/settings', icon: Settings },
   ];
 
   const isActive = (path: string) => location.pathname === path;
@@ -37,19 +41,17 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
           <div className="flex items-center px-6 py-4 border-b border-gray-200">
             <Hotel className="h-8 w-8 text-blue-600" />
             <span className="ml-2 text-xl font-semibold text-gray-900">
-              Hotel Admin
+              {t('layout.logo')}
             </span>
           </div>
 
           {/* Hotel Info */}
-          {admin?.hotel && (
-            <div className="px-6 py-4 border-b border-gray-200">
-              <h3 className="text-sm font-medium text-gray-900 truncate">
-                {admin.hotel?.name}
-              </h3>
-              <p className="text-xs text-gray-500">{admin.hotel?.city}</p>
-            </div>
-          )}
+          <div className="px-6 py-4 border-b border-gray-200">
+            <h3 className="text-sm font-medium text-gray-900 truncate">
+              {t('layout.admin_panel')}
+            </h3>
+            {/* <p className="text-xs text-gray-500">ID Hotel: {admin?.hotel_id}</p> */}
+          </div>
 
           {/* Navigation */}
           <nav className="flex-1 px-4 py-4 space-y-1">
@@ -94,7 +96,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
         <header className="bg-white shadow-sm border-b border-gray-200">
           <div className="px-6 py-4">
             <h1 className="text-2xl font-semibold text-gray-900">
-              {navigation.find(item => isActive(item.href))?.name || 'Dashboard'}
+              {navigation.find(item => isActive(item.href))?.name || t('layout.nav.dashboard')}
             </h1>
           </div>
         </header>
