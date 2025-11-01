@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
+import { useRooms } from '../hooks/useHotels';
 import { Layout } from '../components/layout/Layout';
 import { 
   Plus, 
@@ -12,19 +13,29 @@ import {
   X
 } from 'lucide-react';
 import { 
-  getAllRoomsByHotelId,
-  createRoom,
-  updateRoom,
-  deleteRoom,
   uploadImageToSupabase
-} from '../lib/supabase';
-import type { Room } from '../types/database';
+} from '../lib/backendAPI';
+
+// Usar la interfaz Room de useHotels para consistencia
+interface Room {
+  id: string;
+  hotel_id: string;
+  name: string;
+  type?: string;
+  capacity?: number;
+  standard_price: number;
+  lastminute_discount?: number;
+  images?: string[];
+  description?: string;
+  is_visible: boolean;
+  is_active: boolean;
+  lastminute_visible?: boolean;
+}
 
 export const Rooms: React.FC = () => {
   const { t } = useTranslation();
   const { admin } = useAuth();
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { rooms, loadRoomsByHotel, createRoom, updateRoom, deleteRoom, isLoading } = useRooms();
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -43,24 +54,10 @@ export const Rooms: React.FC = () => {
   const [uploadingImages, setUploadingImages] = useState<File[]>([]);
 
   useEffect(() => {
-    const loadRooms = async () => {
-      if (!admin?.hotel_id) return;
-
-      try {
-        setLoading(true);
-        const { data } = await getAllRoomsByHotelId(admin.hotel_id);
-        if (data) {
-          setRooms(data);
-        }
-      } catch (error) {
-        console.error('Error loading rooms:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadRooms();
-  }, [admin?.hotel_id]);
+    if (admin?.hotel_id) {
+      loadRoomsByHotel(admin.hotel_id);
+    }
+  }, [admin, loadRoomsByHotel]);
 
   const resetForm = () => {
     setFormData({
@@ -131,6 +128,7 @@ export const Rooms: React.FC = () => {
         ...formData,
         hotel_id: admin.hotel_id,
         images: editingRoom ? [...(editingRoom.images || []), ...imageUrls] : imageUrls,
+        is_active: true, // Agregar el campo faltante
       };
       // Ensure type is valid for DB constraint
       if (!roomData.type) roomData.type = 'individual';
@@ -138,20 +136,10 @@ export const Rooms: React.FC = () => {
       if (editingRoom) {
         // Update existing room
         await updateRoom(editingRoom.id, roomData);
-        setRooms(prev => prev.map(room => 
-          room.id === editingRoom.id ? { ...room, ...roomData } : room
-        ));
       } else {
         // Create new room
         console.log('Creating room with payload:', roomData);
-        const { data, error } = await createRoom(roomData);
-        console.log('createRoom response:', { data, error });
-        if (error) {
-          console.error('Error from createRoom:', error);
-        }
-        if (data) {
-          setRooms(prev => [...prev, data]);
-        }
+        await createRoom(roomData);
       }
 
       setIsCreateModalOpen(false);
@@ -167,8 +155,7 @@ export const Rooms: React.FC = () => {
     if (!confirm(t('rooms.delete_confirm'))) return;
 
     try {
-      await deleteRoom(roomId);
-      setRooms(prev => prev.filter(room => room.id !== roomId));
+      await deleteRoom(roomId, admin?.hotel_id);
     } catch (error) {
       console.error('Error deleting room:', error);
     }
@@ -178,15 +165,12 @@ export const Rooms: React.FC = () => {
     try {
       const newValue = !room[field];
       await updateRoom(room.id, { [field]: newValue });
-      setRooms(prev => prev.map(r => 
-        r.id === room.id ? { ...r, [field]: newValue } : r
-      ));
     } catch (error) {
       console.error('Error updating room visibility:', error);
     }
   };
 
-  if (loading) {
+  if (isLoading) {
     return (
       <Layout>
         <div className="flex items-center justify-center h-64">

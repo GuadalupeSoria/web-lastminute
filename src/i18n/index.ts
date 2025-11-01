@@ -1,9 +1,9 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
-// Load consolidated translation files
-import en from '../../public/locales/en.json';
-import es from '../../public/locales/es.json';
+// Load consolidated translation files from src directory
+import en from '../locales/en.json';
+import es from '../locales/es.json';
 
 const resources = {
   en: { translation: en },

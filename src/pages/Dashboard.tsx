@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
+import { useHotels, useRooms } from '../hooks/useHotels';
+import { useBookings } from '../hooks/useBookings';
 import { Layout } from '../components/layout/Layout';
 import {
   Calendar,
@@ -11,20 +13,16 @@ import {
   Mail,
   Edit
 } from 'lucide-react';
-import { 
-  getHotelBookings, 
-  getAllRoomsByHotelId,
-  supabase
-} from '../lib/supabase';
 import { useNavigate } from 'react-router-dom';
-import type { Booking, Room } from '../types/database';
+import type { Booking } from '../types/database';
 
 export const Dashboard: React.FC = () => {
   const { t } = useTranslation();
   const { admin } = useAuth();
   const navigate = useNavigate();
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
+  const { getHotelById } = useHotels();
+  const { loadRoomsByHotel, rooms } = useRooms();
+  const { loadHotelBookings, bookings } = useBookings();
   const [loading, setLoading] = useState(true);
 
   interface HotelData {
@@ -55,21 +53,61 @@ export const Dashboard: React.FC = () => {
     amenities: [],
   });
 
+  const [stats, setStats] = useState({
+    totalBookings: 0,
+    pendingBookings: 0,
+    confirmedBookings: 0,
+    completedBookings: 0,
+    totalRevenue: 0,
+  });
+
+  // Calcular estadísticas cuando cambien las reservas (como en lastminute-main)
+  useEffect(() => {
+    if (bookings.length > 0) {
+      const totalBookings = bookings.length;
+      const pendingBookings = bookings.filter(b => b.status === 'pending').length;
+      const confirmedBookings = bookings.filter(b => b.status === 'confirmed').length;
+      const completedBookings = bookings.filter(b => b.status === 'completed').length;
+      const totalRevenue = bookings
+        .filter(b => b.status === 'completed')
+        .reduce((sum, b) => sum + (b.total_public_price || 0), 0);
+
+      setStats({
+        totalBookings,
+        pendingBookings,
+        confirmedBookings,
+        completedBookings,
+        totalRevenue,
+      });
+    }
+  }, [bookings]);
+
   useEffect(() => {
     const loadDashboardData = async () => {
-      if (!admin?.hotel_id) return;
+      if (!admin?.hotel_id) {
+        console.log('No hotel_id available');
+        return;
+      }
 
       try {
         setLoading(true);
+        console.log('Loading dashboard data for hotel:', admin.hotel_id);
+        console.log('Admin object:', admin);
+        console.log('Admin hotel:', admin.hotel);
         
-        // Load hotel data
-        const { data: hotelData, error: hotelError } = await supabase
-          .from('hotels')
-          .select('*')
-          .eq('id', admin.hotel_id)
-          .single();
+        // Usar admin.hotel si existe (viene del /auth/me), sino hacer llamada
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let hotelData: any = admin.hotel;
+        
+        if (!hotelData) {
+          console.log('No hotel in admin object, fetching from API...');
+          hotelData = await getHotelById(admin.hotel_id);
+        } else {
+          console.log('✅ Using hotel data from admin object');
+        }
           
-        if (!hotelError && hotelData) {
+        if (hotelData) {
+          console.log('Hotel data loaded:', hotelData);
           setHotelData({
             name: hotelData.name || '',
             description: hotelData.description || '',
@@ -83,19 +121,16 @@ export const Dashboard: React.FC = () => {
             image: Array.isArray(hotelData.image) ? hotelData.image : [],
             amenities: Array.isArray(hotelData.amenities) ? hotelData.amenities : [],
           });
+        } else {
+          console.error('Error loading hotel data: Hotel not found');
         }
         
-        // Load bookings
-        const { data: bookingsData } = await getHotelBookings(admin.hotel_id);
-        if (bookingsData) {
-          setBookings(bookingsData);
-        }
-
-        // Load rooms
-        const { data: roomsData } = await getAllRoomsByHotelId(admin.hotel_id);
-        if (roomsData) {
-          setRooms(roomsData);
-        }
+        // Load bookings usando el hook
+        await loadHotelBookings(admin.hotel_id);
+        
+        // Load rooms usando el hook  
+        await loadRoomsByHotel(admin.hotel_id);
+        
       } catch (error) {
         console.error('Error loading dashboard data:', error);
       } finally {
@@ -104,6 +139,7 @@ export const Dashboard: React.FC = () => {
     };
 
     loadDashboardData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [admin?.hotel_id]);
 
   if (loading) {
@@ -116,10 +152,10 @@ export const Dashboard: React.FC = () => {
     );
   }
 
-  const todayBookings = bookings.filter(b => 
-    new Date(b.date).toDateString() === new Date().toDateString()
-  );
-  const pendingBookings = bookings.filter(b => b.status === 'pending');
+  // const todayBookings = bookings.filter(b => 
+  //   new Date(b.date).toDateString() === new Date().toDateString()
+  // );
+  // const pendingBookings = bookings.filter(b => b.status === 'pending');
   // totalRevenue removed; revenue card no longer displayed
 
 
@@ -139,10 +175,10 @@ export const Dashboard: React.FC = () => {
               <div className="ml-5 w-0 flex-1">
                 <dl>
                   <dt className="text-sm font-medium text-gray-500 truncate">
-                    {t('dashboard.reservas_hoy')}
+                    {t('dashboard.reservas_totales')}
                   </dt>
                   <dd className="text-lg font-medium text-gray-900">
-                    {todayBookings.length}
+                    {stats.totalBookings}
                   </dd>
                 </dl>
               </div>
@@ -160,14 +196,12 @@ export const Dashboard: React.FC = () => {
                     {t('dashboard.pendientes')}
                   </dt>
                   <dd className="text-lg font-medium text-gray-900">
-                    {pendingBookings.length}
+                    {stats.pendingBookings}
                   </dd>
                 </dl>
               </div>
             </div>
           </div>
-
-          {/* Ingresos Totales card removed as requested */}
 
           <div className="card">
             <div className="flex items-center">
@@ -181,6 +215,24 @@ export const Dashboard: React.FC = () => {
                   </dt>
                   <dd className="text-lg font-medium text-gray-900">
                     {rooms.length}
+                  </dd>
+                </dl>
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="flex items-center">
+              <div className="flex-shrink-0">
+                <TrendingUp className="h-8 w-8 text-green-600" />
+              </div>
+              <div className="ml-5 w-0 flex-1">
+                <dl>
+                  <dt className="text-sm font-medium text-gray-500 truncate">
+                    {t('dashboard.ingresos_totales')}
+                  </dt>
+                  <dd className="text-lg font-medium text-gray-900">
+                    ${stats.totalRevenue.toFixed(2)}
                   </dd>
                 </dl>
               </div>

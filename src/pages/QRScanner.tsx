@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import { useBookings } from '../hooks/useBookings';
 import { Layout } from '../components/layout/Layout';
 import { 
   Camera,
@@ -10,16 +11,35 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Html5Qrcode, Html5QrcodeScanner } from 'html5-qrcode';
-import { getHotelBookings, updateBookingStatus } from '../lib/supabase';
-import type { Booking } from '../types/database';
+
+// Tipo compatible con el hook
+type BookingType = {
+  id: string;
+  hotel_id: string;
+  user_id?: string;
+  room_name?: string;
+  date: string;
+  price_paid: number;
+  total_public_price?: number;
+  hotel_price?: number;
+  confirmation_code: string;
+  status: 'pending' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled';
+  payment_status?: string;
+  created_at: string;
+  check_in_time?: string;
+  check_out_time?: string;
+  qr_code?: string;
+  guests?: number;
+  room?: { standard_price?: number; [key: string]: unknown };
+};
 
 export const QRScanner: React.FC = () => {
   const { admin } = useAuth();
   const { t } = useTranslation();
+  const { bookings, loadHotelBookings, getBookingById, updateBookingStatus, isLoading } = useBookings();
   const [isScanning, setIsScanning] = useState(false);
   const [scannedCode, setScannedCode] = useState<string>('');
-  const [booking, setBooking] = useState<Booking | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [booking, setBooking] = useState<BookingType | null>(null);
   const [error, setError] = useState<string>('');
   const scannerRef = useRef<Html5QrcodeScanner | null>(null);
   const html5Ref = useRef<Html5Qrcode | null>(null);
@@ -127,35 +147,52 @@ export const QRScanner: React.FC = () => {
     if (!admin?.hotel_id) return;
 
     try {
-      setLoading(true);
       setError('');
 
-      // Get all bookings for this hotel
-      const { data: bookings } = await getHotelBookings(admin.hotel_id);
-      
-      if (!bookings) {
-        setError(t('qr.search_error'));
-        return;
+      // Load hotel bookings if not already loaded
+      if (bookings.length === 0) {
+        await loadHotelBookings(admin.hotel_id);
+      }
+
+      // Try to parse QR data (could be JSON from mobile app)
+      try {
+        const qrData = JSON.parse(qrCode);
+        if (qrData.type === 'booking' && qrData.bookingId) {
+          // Validate hotel
+          if (qrData.hotelId !== admin.hotel_id) {
+            setError(t('qr.wrong_hotel'));
+            return;
+          }
+          // Get full booking data
+          const fullBooking = await getBookingById(qrData.bookingId);
+          if (fullBooking) {
+            setBooking(fullBooking as BookingType);
+          } else {
+            setError(t('qr.booking_not_found'));
+          }
+          return;
+        }
+      } catch {
+        // Not JSON, treat as simple code
       }
 
       // Find booking by QR code or confirmation code
-      const foundBooking = bookings.find(b => 
-        b.qr_code === qrCode || 
-        b.confirmation_code === qrCode ||
-        qrCode.includes(b.confirmation_code)
-      );
+      const foundBooking = bookings.find((b) => {
+        const booking = b as BookingType;
+        return booking.qr_code === qrCode || 
+               booking.confirmation_code === qrCode ||
+               qrCode.includes(booking.confirmation_code);
+      });
 
       if (!foundBooking) {
         setError(t('qr.booking_not_found'));
         return;
       }
 
-      setBooking(foundBooking);
+      setBooking(foundBooking as BookingType);
     } catch (error) {
       console.error('Error processing QR code:', error);
       setError(t('qr.process_error'));
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -319,7 +356,7 @@ export const QRScanner: React.FC = () => {
         )}
 
         {/* Loading */}
-        {loading && (
+        {isLoading && (
           <div className="card text-center">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto"></div>
             <p className="mt-2 text-gray-600">{t('qr.processing_code')}</p>
@@ -327,7 +364,7 @@ export const QRScanner: React.FC = () => {
         )}
 
         {/* Scanned Code Result */}
-        {scannedCode && !loading && (
+        {scannedCode && !isLoading && (
           <div className="card">
             <div className="text-center space-y-4">
                 <div className="flex items-center justify-center space-x-2 text-green-700">

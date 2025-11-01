@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getHotelRatings } from '../../lib/supabase';
+import { getHotelRatings } from '../../lib/backendAPI';
 import { useTranslation } from 'react-i18next';
 
 interface Review {

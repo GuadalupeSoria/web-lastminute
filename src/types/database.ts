@@ -420,7 +420,11 @@ export interface Database {
 // Type aliases for easier use
 export type Hotel = Database['public']['Tables']['hotels']['Row']
 export type Room = Database['public']['Tables']['rooms']['Row']
-export type HotelAdmin = Database['public']['Tables']['hotel_admins']['Row']
+// HotelAdmin puede incluir la relación `hotel` cuando se selecciona con `hotel:hotels(*)`
+export type HotelAdmin = Database['public']['Tables']['hotel_admins']['Row'] & {
+  hotel?: Database['public']['Tables']['hotels']['Row'] | null
+  user_id?: string | null
+}
 export type HotelRating = Database['public']['Tables']['hotel_ratings']['Row']
 // Booking puede incluir la relación `hotel` cuando se selecciona con `hotel:hotels(*)`
 export type Booking = Database['public']['Tables']['bookings']['Row'] & {

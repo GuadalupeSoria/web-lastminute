@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
+import { useBookings } from '../hooks/useBookings';
 import { Layout } from '../components/layout/Layout';
 import { 
   Search, 
@@ -13,14 +14,38 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { 
-  getAllHotelBookings,
   getBookingWithUserInfo,
-  updateBookingStatus,
-  getAdminNotifications,
   markNotificationAsRead,
-  getPendingBookings,
-} from '../lib/supabase';
-import type { Booking } from '../types/database';
+} from '../lib/backendAPI';
+
+// Usamos un tipo compatible para bookings que coincida con el hook
+type BookingType = {
+  id: string;
+  hotel_id: string;
+  user_id?: string;
+  room_name?: string;
+  date: string;
+  price_paid: number;
+  total_public_price?: number;
+  hotel_price?: number;
+  confirmation_code: string;
+  status: 'pending' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled';
+  payment_status?: string;
+  created_at: string;
+  check_in_time?: string;
+  check_out_time?: string;
+  cancelled_by?: string;
+  cancellation_reason?: string;
+  guests?: number;
+  room?: { standard_price?: number; [key: string]: unknown };
+  hotel?: { checkout_time?: string; [key: string]: unknown };
+  user?: Record<string, unknown>;
+  user_first_name?: string;
+  user_last_name?: string;
+  user_full_name?: string;
+  user_email?: string;
+  user_phone?: string;
+};
 
 type UserInfo = {
   id?: string;
@@ -44,17 +69,16 @@ type NotificationItem = {
 export const Bookings: React.FC = () => {
   const { t } = useTranslation();
   const { admin } = useAuth();
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [filteredBookings, setFilteredBookings] = useState<Booking[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { bookings, loadHotelBookings, updateBookingStatus, isLoading } = useBookings();
+  const [filteredBookings, setFilteredBookings] = useState<BookingType[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<string>('all');
-  const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [selectedBooking, setSelectedBooking] = useState<BookingType | null>(null);
   const [selectedBookingUser, setSelectedBookingUser] = useState<UserInfo | null>(null);
   const [loadingUserInfo, setLoadingUserInfo] = useState(false);
   // Helper para obtener user id de un booking con validación de tipo
-  type BookingLike = Booking & { user?: { id?: string }; user_id?: string };
+  type BookingLike = BookingType & { user?: { id?: string }; user_id?: string };
   const getBookingUserId = (b: BookingLike | null): string | undefined => {
     if (!b) return undefined;
     if (typeof b.user_id === 'string') return b.user_id;
@@ -65,79 +89,25 @@ export const Bookings: React.FC = () => {
   const [manualCode, setManualCode] = useState('');
   
   // Estados para notificaciones
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [pendingCount, setPendingCount] = useState(0);
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
 
-  const loadNotificationsAndPending = useCallback(async () => {
-    const hotelId = admin?.hotel_id ?? (admin as unknown as { hotel?: { id: string } })?.hotel?.id;
-    if (!hotelId) return;
-
-    try {
-      // Cargar notificaciones
-      const { data: notifData } = await getAdminNotifications(hotelId);
-      if (notifData && Array.isArray(notifData)) {
-        const mapped = (notifData as unknown[]).map(n => {
-          const item = n as Record<string, unknown>;
-          return {
-            id: String(item.id),
-            priority: typeof item.priority === 'string' ? item.priority : undefined,
-            title: typeof item.title === 'string' ? item.title : undefined,
-            message: typeof item.message === 'string' ? item.message : undefined,
-            created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
-            is_read: !!item.is_read,
-          } as NotificationItem;
-        });
-        setNotifications(mapped);
-      }
-
-      // Contar reservas pendientes
-      const { data: pendingData } = await getPendingBookings(hotelId);
-      if (pendingData) {
-        setPendingCount(pendingData.length);
-      }
-    } catch (error) {
-      console.error('Error loading notifications:', error);
+  useEffect(() => {
+    if (admin?.hotel_id) {
+      loadHotelBookings(admin.hotel_id);
     }
-  }, [admin]);
+  }, [admin?.hotel_id, loadHotelBookings]);
+
+  // Sync filteredBookings when bookings change
+  useEffect(() => {
+    setFilteredBookings(bookings as BookingType[]);
+  }, [bookings]);
 
   useEffect(() => {
-    const loadBookings = async () => {
-      console.log('Loading bookings...', { admin });
-      // compute hotel id from possible shapes: { hotel_id } or { hotel: { id } }
-      const hotelId = admin?.hotel_id ?? (admin as unknown as { hotel?: { id: string } })?.hotel?.id;
-      console.log('Derived hotelId for admin:', hotelId, 'admin object:', admin);
-      if (!hotelId) {
-        console.log('No hotel_id found in admin, skipping bookings load');
-        return;
-      }
-
-      try {
-        setLoading(true);
-        console.log('Calling getAllHotelBookings with hotel_id:', hotelId);
-        const { data, error } = await getAllHotelBookings(hotelId as string);
-        console.log('getHotelBookings response:', { data, error });
-        if (data) {
-          console.log('Setting bookings data:', data);
-          setBookings(data);
-          setFilteredBookings(data);
-        }
-        if (error) {
-          console.error('Error in getHotelBookings:', error);
-        }
-      } catch (error) {
-        console.error('Error loading bookings:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadBookings();
-    loadNotificationsAndPending();
-  }, [admin, loadNotificationsAndPending]);
-
-  useEffect(() => {
-    let filtered = bookings;
+    let filtered = bookings as BookingType[];
 
     // Filter by search term
     if (searchTerm) {
@@ -221,18 +191,19 @@ export const Bookings: React.FC = () => {
   }, [selectedBooking]);
 
   // Ajustar el tipo de newStatus para que sea BookingStatus | null
-  const handleStatusUpdate = async (bookingId: string, newStatus: Booking['status'] | null) => {
+  const handleStatusUpdate = async (bookingId: string, newStatus: BookingType['status'] | null) => {
+    if (!newStatus) return;
+    
     try {
       await updateBookingStatus(bookingId, newStatus);
       
-      // Actualizar el estado local
-      const updatedBookings = bookings.map(booking =>
-        booking.id === bookingId ? ({ ...booking, status: newStatus }) : booking
-      );
-      setBookings(updatedBookings as Booking[]);
+      // El hook se encargará de actualizar los bookings, solo necesitamos recargar
+      if (admin?.hotel_id) {
+        loadHotelBookings(admin.hotel_id);
+      }
       
       if (selectedBooking?.id === bookingId) {
-        setSelectedBooking({ ...selectedBooking, status: newStatus as Booking['status'] });
+        setSelectedBooking({ ...selectedBooking, status: newStatus as BookingType['status'] });
       }
     } catch (error) {
       console.error('Error updating booking status:', error);
@@ -267,7 +238,7 @@ export const Bookings: React.FC = () => {
     }
   };
 
-  if (loading) {
+  if (isLoading) {
     return (
       <Layout>
         <div className="flex items-center justify-center h-64">

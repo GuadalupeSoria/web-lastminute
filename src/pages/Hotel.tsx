@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../hooks/useAuth';
+import { useHotels } from '../hooks/useHotels';
 import { Layout } from '../components/layout/Layout';
 import { Upload, X, MapPin, Save } from 'lucide-react';
-import { updateHotel, uploadImageToSupabase } from '../lib/supabase';
+import { uploadImageToSupabase } from '../lib/backendAPI';
 import HotelReviews from '../components/hotel/HotelReviews';
-import { supabase } from '../lib/supabase';
 
 interface HotelData {
   name: string;
@@ -25,6 +25,7 @@ interface HotelData {
 export const Hotel: React.FC = () => {
   const { t } = useTranslation();
   const { admin } = useAuth();
+  const { getHotelById, updateHotel: updateHotelHook } = useHotels();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -87,20 +88,27 @@ export const Hotel: React.FC = () => {
       }
 
       console.log('🔍 Web: Loading data for hotel ID:', admin.hotel_id);
+      console.log('🔍 Web: Admin object:', admin);
+      console.log('🔍 Web: Admin hotel:', admin.hotel);
 
       try {
         setLoading(true);
         
-        // Load hotel data
-        const { data: hotelData, error: hotelError } = await supabase
-          .from('hotels')
-          .select('*')
-          .eq('id', admin.hotel_id)
-          .single();
+        // Primero intentar usar admin.hotel si existe (viene del endpoint /auth/me)
+        // Si no existe, hacer llamada al endpoint /hotels/:id
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let hotelData: any = admin.hotel;
+        
+        if (!hotelData) {
+          console.log('🔍 Web: No hotel in admin object, fetching from API...');
+          hotelData = await getHotelById(admin.hotel_id);
+        } else {
+          console.log('✅ Web: Using hotel data from admin object');
+        }
           
-        if (!hotelError && hotelData) {
-          console.log('🔄 Web: RAW hotel data from Supabase:', hotelData);
-          console.log('🔄 Web: Loading hotel data from DB:', {
+        if (hotelData) {
+          console.log('🔄 Web: RAW hotel data from backend:', hotelData);
+          console.log('🔄 Web: Loading hotel data from backend:', {
             cover_image: hotelData.cover_image,
             image: hotelData.image,
             imageCount: Array.isArray(hotelData.image) ? hotelData.image.length : 0,
@@ -150,65 +158,11 @@ export const Hotel: React.FC = () => {
     };
 
     loadHotelData();
-  }, [admin]);
+  }, [admin, getHotelById]);
 
-  // Suscripción en tiempo real para sincronizar cambios
-  useEffect(() => {
-    if (!admin?.hotel_id) return;
-
-    const channel = supabase
-      .channel(`hotel-${admin.hotel_id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'hotels',
-          filter: `id=eq.${admin.hotel_id}`,
-        },
-        async (payload) => {
-          console.log('🔄 Web: Hotel updated in realtime:', payload);
-          console.log('🔄 Web: Realtime payload new data:', payload.new);
-          
-          // Refrescar los datos del hotel
-          const { data: updatedHotel, error } = await supabase
-            .from('hotels')
-            .select('*')
-            .eq('id', admin.hotel_id)
-            .single();
-
-          if (!error && updatedHotel) {
-            console.log('🔄 Web: Updated hotel data from realtime:', {
-              cover_image: updatedHotel.cover_image,
-              image: updatedHotel.image,
-              imageCount: Array.isArray(updatedHotel.image) ? updatedHotel.image.length : 0
-            });
-            
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const updatedRow = updatedHotel as unknown as Record<string, any>;
-            setHotelData({
-              name: updatedHotel.name || '',
-              description: updatedHotel.description || '',
-              contact_phone: updatedHotel.contact_phone || '',
-              contact_email_public: updatedHotel.contact_email_public || '',
-              country: updatedHotel.country || '',
-              city: updatedHotel.city || '',
-              latitude: updatedHotel.latitude || 0,
-              longitude: updatedHotel.longitude || 0,
-              cover_image: updatedHotel.cover_image || '',
-              image: Array.isArray(updatedHotel.image) ? updatedHotel.image : [],
-              amenities: Array.isArray(updatedHotel.amenities) ? updatedHotel.amenities : [],
-              checkout_time: updatedRow.checkout_time || '',
-            });
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [admin?.hotel_id]);
+  // Note: Real-time updates removed as we're now using backend API
+  // If real-time updates are needed, they should be implemented via WebSockets
+  // or polling through the backend API
 
   // Debug: Log gallery rendering info
   React.useEffect(() => {
@@ -247,7 +201,7 @@ export const Hotel: React.FC = () => {
           console.log('📸 Web: Saving cover image:', newCoverImage);
           setHotelData(prev => ({ ...prev, cover_image: newCoverImage }));
           // Guardar cover image inmediatamente
-          await updateHotel(admin.hotel_id, { cover_image: newCoverImage });
+          await updateHotelHook(admin.hotel_id, { cover_image: newCoverImage });
         } else {
           const newImageArray = [...(hotelData.image || []), data.url];
           console.log('📸 Web: Saving gallery image:', {
@@ -261,7 +215,7 @@ export const Hotel: React.FC = () => {
             image: newImageArray
           }));
           // Guardar array de imágenes inmediatamente
-          await updateHotel(admin.hotel_id, { image: newImageArray });
+          await updateHotelHook(admin.hotel_id, { image: newImageArray });
           console.log('📸 Web: Gallery image saved to DB');
         }
       }
@@ -289,7 +243,7 @@ export const Hotel: React.FC = () => {
     
     // Guardar cambio inmediatamente
     if (admin?.hotel_id) {
-      await updateHotel(admin.hotel_id, { image: newImageArray });
+      await updateHotelHook(admin.hotel_id, { image: newImageArray });
       console.log('🗑️ Web: Gallery image removal saved to DB');
     }
   };
@@ -367,7 +321,7 @@ export const Hotel: React.FC = () => {
       setSaving(true);
       // allow additional fields like checkout_time even if DB types are not yet updated
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await updateHotel(admin.hotel_id, hotelData as any);
+      await updateHotelHook(admin.hotel_id, hotelData as any);
       
   // Mostrar mensaje de éxito
   alert(t('hotel.info_saved'));

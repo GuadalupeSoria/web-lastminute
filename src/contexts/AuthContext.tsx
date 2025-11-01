@@ -1,6 +1,6 @@
 import React, { createContext, useEffect, useState } from 'react';
 import type { HotelAdmin, AuthContextType } from '../types/database';
-import { signInHotelAdmin, supabase, getCurrentHotelAdmin } from '../lib/supabase';
+import { signInHotelAdmin, getCurrentHotelAdmin, signOut as apiSignOut } from '../lib/backendAPI';
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -17,35 +17,35 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     console.log('AuthProvider: Initializing...');
     (async () => {
       try {
-        // First try to get current session from Supabase
-        const { data: sessionData } = await supabase.auth.getSession();
-        console.log('AuthProvider: supabase.getSession result:', sessionData);
-
-        if (sessionData && sessionData.session) {
-          // If we have a session, attempt to fetch the hotel admin linked to current user
-          const { data: currentAdmin, error: adminError } = await getCurrentHotelAdmin();
-          if (!adminError && currentAdmin) {
-            console.log('AuthProvider: Retrieved current hotel admin from supabase:', currentAdmin);
-            setAdmin(currentAdmin);
-            localStorage.setItem('hotelAdmin', JSON.stringify(currentAdmin));
-            setLoading(false);
-            return;
-          }
-          console.warn('AuthProvider: No current admin returned or adminError:', adminError);
-        }
-
-        // Fallback: Check localStorage
-        const storedAdmin = localStorage.getItem('hotelAdmin');
-        if (storedAdmin) {
+        // Check if we have stored tokens
+        const storedTokens = localStorage.getItem('auth_tokens');
+        if (storedTokens) {
           try {
-            const adminData = JSON.parse(storedAdmin);
-            console.log('AuthProvider: Found stored admin, setting state');
-            setAdmin(adminData);
+            // If we have tokens, try to get current admin from backend (includes hotel data)
+            const { data: currentAdmin, error: adminError } = await getCurrentHotelAdmin();
+            if (!adminError && currentAdmin) {
+              console.log('AuthProvider: Retrieved current hotel admin from backend with hotel:', currentAdmin);
+              console.log('AuthProvider: Hotel data included:', currentAdmin.hotel);
+              setAdmin(currentAdmin);
+              // Guardar en localStorage para cache (aunque siempre se consulta backend primero)
+              localStorage.setItem('hotelAdmin', JSON.stringify(currentAdmin));
+              setLoading(false);
+              return;
+            }
+            console.warn('AuthProvider: No current admin returned or adminError:', adminError);
+            // Si falla, limpiar tokens inválidos
+            localStorage.removeItem('auth_tokens');
+            localStorage.removeItem('hotelAdmin');
           } catch (error) {
-            console.error('Error parsing stored admin:', error);
+            console.warn('AuthProvider: Error fetching current admin, clearing tokens:', error);
+            localStorage.removeItem('auth_tokens');
             localStorage.removeItem('hotelAdmin');
           }
         }
+
+        // Si no hay tokens válidos, limpiar estado
+        setAdmin(null);
+        localStorage.removeItem('hotelAdmin');
       } catch (err) {
         console.error('AuthProvider: Error during init session/admin fetch:', err);
       } finally {
@@ -84,12 +84,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const signOut = async () => {
     console.log('AuthProvider: Signing out...');
     try {
-      await supabase.auth.signOut();
+      await apiSignOut();
     } catch (error) {
-      console.error('Error signing out from Supabase:', error);
+      console.error('Error signing out from backend:', error);
     }
     setAdmin(null);
     localStorage.removeItem('hotelAdmin');
+    localStorage.removeItem('auth_tokens');
   };
 
   const value: AuthContextType = {
